@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+# Bis 0.1.13 brachte das Paket zusaetzlich eine System-Unit spock2.service mit
+# (User=spock). Den Benutzer legt das Kiosk-Setup nie an, die Unit scheiterte
+# deshalb alle 5 s. SPOCK2 startet ueber die User-Unit gleichen Namens.
+# Beim Update die alte System-Unit stoppen und ihre Enable-Links entfernen.
+# Die User-Unit (deb-systemd-helper --user) bleibt unberuehrt.
+if [ "$1" = "configure" ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt "0.1.14-1"; then
+    if [ ! -e /usr/lib/systemd/system/spock2.service ] && [ ! -e /lib/systemd/system/spock2.service ]; then
+        if [ -d /run/systemd/system ]; then
+            systemctl --system stop spock2.service >/dev/null 2>&1 || true
+        fi
+        deb-systemd-helper purge 'spock2.service' >/dev/null || true
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+            systemctl --system reset-failed spock2.service >/dev/null 2>&1 || true
+        fi
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

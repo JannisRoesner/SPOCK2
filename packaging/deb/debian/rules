@@ -37,9 +37,6 @@ override_dh_auto_install:
 	install -d $(CURDIR)/debian/spock2/lib/udev/rules.d
 	install -m 0644 $(CURDIR)/deploy/udev/99-spock-printers.rules \
 		$(CURDIR)/debian/spock2/lib/udev/rules.d/
-	install -d $(CURDIR)/debian/spock2/usr/lib/systemd/system
-	install -m 0644 $(CURDIR)/deploy/systemd/spock2.service \
-		$(CURDIR)/debian/spock2/usr/lib/systemd/system/
 	install -d $(CURDIR)/debian/spock2/usr/lib/systemd/user
 	install -m 0644 $(CURDIR)/deploy/systemd/spock2.user.service \
 		$(CURDIR)/debian/spock2/usr/lib/systemd/user/spock2.service

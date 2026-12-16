@@ -1,3 +1,12 @@
+spock2 (0.1.14-1) UNRELEASED; urgency=medium
+
+  * Drop the system unit spock2.service. It ran as a user "spock" that the
+    kiosk setup never creates and failed every 5 s. The user unit starts
+    SPOCK2 in the kiosk session. On upgrade, its leftover enable links are
+    removed.
+
+ -- SPOCK2 Contributors <spock2@localhost>  Wed, 16 Dec 2026 11:40:00 +0100
+
 spock2 (0.1.13-1) UNRELEASED; urgency=medium
 
   * RIKER reset: also drop finished RIKER print jobs of the old epoch so

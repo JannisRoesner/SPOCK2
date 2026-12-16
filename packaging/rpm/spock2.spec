@@ -7,7 +7,7 @@
 # Version mit pyproject.toml abstimmen.
 
 Name:           spock2
-Version:        0.1.13
+Version:        0.1.14
 Release:        1%{?dist}
 Summary:        SPOCK2 kitchen kiosk client (RIKER/PICARD + CUPS)
 License:        AGPL-3.0-or-later
@@ -54,8 +54,6 @@ install -D -m 0644 config/spock2.example.toml \
   %{buildroot}%{_sysconfdir}/spock2/spock2.toml.example
 install -D -m 0644 deploy/udev/99-spock-printers.rules \
   %{buildroot}%{_udevrulesdir}/99-spock-printers.rules
-install -D -m 0644 deploy/systemd/spock2.service \
-  %{buildroot}%{_unitdir}/spock2.service
 install -D -m 0644 deploy/systemd/spock2.user.service \
   %{buildroot}%{_userunitdir}/spock2.service
 install -D -m 0755 deploy/kiosk/spock2-session.sh \
@@ -80,7 +78,6 @@ install -D -m 0644 src/spock2/ui/resources/spock2_icon_256.png \
 %{_bindir}/spock2-test-print
 %{python3_sitelib}/spock2*
 %{_udevrulesdir}/99-spock-printers.rules
-%{_unitdir}/spock2.service
 %{_userunitdir}/spock2.service
 %{_datadir}/spock2/
 %{_datadir}/applications/spock2.desktop
@@ -88,6 +85,9 @@ install -D -m 0644 src/spock2/ui/resources/spock2_icon_256.png \
 %{_datadir}/icons/hicolor/256x256/apps/spock2.png
 
 %changelog
+* Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.14-1
+- Drop the system unit; the user unit starts SPOCK2 in the kiosk session
+
 * Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.13-1
 - Drop finished RIKER print jobs on RIKER reset; tolerate station-info errors
 
