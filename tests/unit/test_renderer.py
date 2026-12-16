@@ -6,9 +6,12 @@ from spock2.domain.notes import Note
 from spock2.domain.orders import Order, OrderItem
 from spock2.domain.print_job import PrinterRole
 from spock2.domain.settlements import SettlementSlip
+from spock2.printing.gdi_layout import gdi_layout_profile
 from spock2.printing.profiles import get_profile
 from spock2.printing.profiles.pos5890k import POS5890K
 from spock2.printing.profiles.tsp100 import TSP100
+from spock2.printing.receipt_fonts import build_receipt_fonts
+from spock2.printing.receipt_pdf import TextOp, layout_receipt
 from spock2.printing.renderer import ReceiptRenderer
 
 
@@ -118,13 +121,74 @@ def test_note_zettel_layout() -> None:
 def test_settlement_keeps_riker_text() -> None:
     slip = SettlementSlip(
         id=3,
-        text="==========================================\n               ABRECHNUNG\nUmsatz bezahlt                    12,50 EUR",
+        text="==========================================\n               ABRECHNUNG\nUmsatz bezahlt                   12,50 EUR",
     )
     text = ReceiptRenderer().format_settlement(slip, TSP100)
     assert "ABRECHNUNG" in text
     assert "12,50 EUR" in text
     assert "KÜCHEN-BON" not in text
-    assert text == slip.text
+    assert text == slip.text  # 42 Spalten passen auf das 42er-Profil
+
+
+_RIKER_SLIP = """==========================================
+                  RIKER
+                ABRECHNUNG
+==========================================
+            13.09.2026  19:17
+------------------------------------------
+KENNZAHLEN
+Umsatz bezahlt                1.428,50 EUR
+Offene Bestellungen                      4
+Speisen
+  Menge 52                      612,00 EUR
+TOP PRODUKTE
+  8. Salzbrezeln mit Spundekäs           4
+  9. Ein sehr langer Produktname der nie passt  12
+==========================================
+       Intern  ·  Thekenabrechnung
+        Details siehe PDF-Bericht
+==========================================
+"""
+
+
+def test_settlement_fits_gdi_width() -> None:
+    profile = gdi_layout_profile(TSP100)
+    assert profile.line_width_chars == 32
+    text = ReceiptRenderer().format_settlement(SettlementSlip(id=4, text=_RIKER_SLIP), profile)
+    lines = text.splitlines()
+    assert all(len(line) <= 32 for line in lines)
+    assert lines[0] == "=" * 32
+    assert "-" * 32 in lines
+    assert "Umsatz bezahlt      1.428,50 EUR" in lines
+    assert "Offene Bestellungen            4" in lines
+    assert "  Menge 52            612,00 EUR" in lines
+    assert "  8. Salzbrezeln mit Spundekäs 4" in lines
+    long_row = next(line for line in lines if line.startswith("  9."))
+    assert long_row.endswith(" 12") and len(long_row) == 32
+    assert "Intern  ·  Thekenabrechnung" in text
+    assert "13.09.2026  19:17" in text
+    assert lines[1].strip() == "RIKER"
+
+
+def test_settlement_pdf_stays_inside_printable_width() -> None:
+    profile = gdi_layout_profile(TSP100)
+    text = ReceiptRenderer().format_settlement(SettlementSlip(id=6, text=_RIKER_SLIP), profile)
+    fonts = build_receipt_fonts(text)
+    layout = layout_receipt(
+        text,
+        page_width_pt=profile.printable_width_pt,
+        line_width=profile.line_width_chars,
+        fonts=fonts,
+    )
+    for op in layout.ops:
+        if isinstance(op, TextOp):
+            assert op.x + fonts.text_width(op.text, op.size) <= layout.page_w + 0.01, op.text
+
+
+def test_settlement_fits_58mm() -> None:
+    text = ReceiptRenderer().format_settlement(SettlementSlip(id=5, text=_RIKER_SLIP), POS5890K)
+    assert all(len(line) <= POS5890K.line_width_chars for line in text.splitlines())
+    assert "1.428,50 EUR" in text
 
 
 def test_tsp100_line_width_42() -> None:

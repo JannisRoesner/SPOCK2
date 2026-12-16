@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from datetime import datetime
 from typing import Any
@@ -37,6 +38,85 @@ def _group_by_category(items: list[OrderItem]) -> OrderedDict[str, list[OrderIte
         category = (item.category or "").strip() or "Sonstiges"
         grouped.setdefault(category, []).append(item)
     return grouped
+
+
+# ``Links          Rechts``: mindestens zwei Leerzeichen trennen die Spalten.
+_ROW_RE = re.compile(r"^(?P<left>.*?\S)\s{2,}(?P<right>\S(?:.*\S)?)$")
+# Ab so vielen führenden Leerzeichen gilt eine Zeile als zentriert.
+_CENTER_INDENT = 3
+
+
+def fit_preformatted_lines(text: str, width: int) -> list[str]:
+    """Bringt fest formatierten Text (z. B. RIKER mit 42 Spalten) auf ``width``.
+
+    Trennlinien werden gekürzt, zentrierte Zeilen neu zentriert und
+    ``Links  …  Rechts``-Zeilen neu aufgefüllt, damit der Wert rechts bleibt.
+    Der Wert wird nie gekürzt, notfalls das Label links.
+    """
+    width = max(1, width)
+    source = [raw.rstrip() for raw in text.splitlines()]
+    if all(len(line) <= width for line in source):
+        return source
+    out: list[str] = []
+    for raw in source:
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped:
+            out.append("")
+            continue
+        if set(stripped) <= {"=", "-"} and len(stripped) >= 3:
+            out.append(stripped[0] * width)
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent >= _CENTER_INDENT:
+            out.extend(_center_wrapped(stripped, width))
+            continue
+        if len(line) <= width:
+            out.append(line)
+            continue
+        match = _ROW_RE.match(line)
+        if match:
+            out.append(_fit_row(match.group("left"), match.group("right"), width))
+            continue
+        out.extend(_wrap_words(line, width))
+    return out
+
+
+def _fit_row(left: str, right: str, width: int) -> str:
+    if len(right) >= width - 1:
+        return (left + " " + right)[: max(width, len(right))]
+    max_left = width - len(right) - 1
+    if len(left) > max_left:
+        left = left[: max(1, max_left - 1)] + "."
+    return left + " " * (width - len(left) - len(right)) + right
+
+
+def _center_wrapped(text: str, width: int) -> list[str]:
+    lines = [text] if len(text) <= width else _wrap_words(text, width)
+    return [(" " * ((width - len(t)) // 2) + t).rstrip() for t in lines]
+
+
+def _wrap_words(text: str, width: int) -> list[str]:
+    indent = text[: len(text) - len(text.lstrip(" "))]
+    words = text.split()
+    lines: list[str] = []
+    current = indent
+    for word in words:
+        while len(word) > width:
+            if current.strip():
+                lines.append(current)
+                current = ""
+            lines.append(word[:width])
+            word = word[width:]
+        candidate = current + word if not current.strip() else current + " " + word
+        if len(candidate) <= width:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    if current.strip():
+        lines.append(current)
+    return lines or [""]
 
 
 def _header_title(role: PrinterRole) -> str:
@@ -135,12 +215,15 @@ class ReceiptRenderer:
         return "\n".join(self._apply_hard_wrap(lines, width))
 
     def format_settlement(self, slip: SettlementSlip, profile: PrinterProfile) -> str:
-        """Druckt den von RIKER vorformatierten Thermal-Zettel unverändert."""
-        _ = profile
+        """RIKER-Thermal-Zettel, auf die Zeilenbreite des Druckers gebracht.
+
+        RIKER liefert 42 Spalten; auf dem TSP100 (GDI/PDF: 32 Spalten) und dem
+        POS5890K wären die Beträge rechts sonst abgeschnitten.
+        """
         text = (slip.text or "").rstrip()
-        if text:
-            return text
-        return "RIKER\nABRECHNUNG\n(kein Text)"
+        if not text:
+            return "RIKER\nABRECHNUNG\n(kein Text)"
+        return "\n".join(fit_preformatted_lines(text, profile.line_width_chars))
 
     def format_test(self, role: PrinterRole, profile: PrinterProfile) -> str:
         """Kurze Testseite für Diagnose."""
