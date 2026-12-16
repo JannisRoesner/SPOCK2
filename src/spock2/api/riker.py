@@ -236,15 +236,20 @@ class RikerClient:
                 cause=exc,
             ) from exc
 
-    def complete_order(self, order_id: int) -> None:
+    def complete_order(self, order_id: int, *, auto: bool = False) -> None:
         """Mark an order complete via ``POST /api/orders/:id/complete``.
 
         Mit ``station`` nur für diese Station; RIKER schließt die Bestellung,
-        sobald alle druckenden Stationen sie erledigt haben.
+        sobald alle beteiligten Stationen fertig sind. ``auto=True`` meldet
+        „Auto-Erledigt nach Druck“: Dann reicht RIKER bei allen Stationen der
+        Druck, niemand muss zusätzlich „Erledigt“ drücken.
         """
         kwargs: dict[str, Any] = {}
         if self.station:
-            kwargs["json"] = {"station": self.station}
+            body: dict[str, Any] = {"station": self.station}
+            if auto:
+                body["auto"] = True
+            kwargs["json"] = body
         response = self._request("POST", f"/api/orders/{order_id}/complete", **kwargs)
         try:
             payload = response.json()

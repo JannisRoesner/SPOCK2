@@ -410,3 +410,44 @@ def test_station_info_server_error_does_not_block_poll(qcore: QCoreApplication) 
     worker._station_api_ok = True
     worker._check_station_api()  # darf nicht werfen
     assert worker._station_api_ok is True
+
+
+def test_auto_complete_sends_auto_flag(httpx_mock) -> None:  # type: ignore[no-untyped-def]
+    import json as _json
+
+    from spock2.api.riker import RikerClient
+
+    httpx_mock.add_response(
+        url=f"{RIKER}/api/orders/5/complete",
+        method="POST",
+        json={"ok": True, "status": "open"},
+        is_reusable=True,
+    )
+    with RikerClient(RIKER, station="counter") as client:
+        client.complete_order(5, auto=True)
+        client.complete_order(5)
+    bodies = [_json.loads(r.content) for r in httpx_mock.get_requests()]
+    assert bodies == [{"station": "counter", "auto": True}, {"station": "counter"}]
+
+
+def test_auto_complete_not_blocked_by_local_list(qcore: QCoreApplication) -> None:
+    calls: list[tuple[int, bool]] = []
+
+    class _Riker:
+        def complete_order(self, order_id: int, *, auto: bool = False) -> None:
+            calls.append((order_id, auto))
+
+    svc = OrderService(_Riker())
+    try:
+        assert svc.complete_order(77) is False  # manuell: unbekannte ID
+        assert svc.complete_order(77, auto=True) is True  # auto: trotzdem senden
+        deadline = 0
+        while not calls and deadline < 200:
+            qcore.processEvents()
+            import time
+
+            time.sleep(0.01)
+            deadline += 1
+        assert calls == [(77, True)]
+    finally:
+        svc.shutdown()

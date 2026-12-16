@@ -133,7 +133,13 @@ queue = "spock-kitchen"                # queue = "spock-counter"
   die seit der zuletzt verarbeiteten Bestellung neu sind
   (`print.catch_up_after_restart`). Bestellungen, die während des Ausfalls
   bezahlt oder erledigt wurden, fängt nur `station_ack` auf.
-- `print.auto_complete_after_print` auf beiden Stationen auf `false` lassen.
+- Auto-Erledigt (`print.auto_complete_after_print`) braucht im
+  Mehrstationsbetrieb `station_ack = true`. Dann meldet die Station nach dem
+  Druck „auto“ an RIKER, und die Bestellung schließt, sobald jede aktive
+  Station gedruckt oder übersprungen hat. Es reicht, Auto-Erledigt auf einer
+  Station einzuschalten. Ohne `station_ack` schließt Auto-Erledigt die
+  Bestellung sofort für alle, und die andere Station kann ihren Bon verpassen
+  (SPOCK2 warnt dann im Log).
 - PICARD-Zettel gehen an die `station_role`. Sollen sie nur in der Küche
   kommen, an der Theke `picard.enabled = false` setzen.
 - Nach einem Admin-Reset in RIKER beginnen die IDs wieder bei 1. Mit
