@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
@@ -21,12 +22,16 @@ class PollWorker(QObject):
     Emits:
       - orders_fetched(list[Order])
       - settlements_fetched(list[SettlementSlip])
+      - unprinted_fetched(list[Order]) – nur mit RIKER-Station: Bestellungen,
+        deren Druck diese Station noch nicht bestätigt hat
       - poll_error(SpockError | Exception)
       - status_changed(ApiStatus)
     """
 
     orders_fetched = Signal(object)
     settlements_fetched = Signal(object)
+    unprinted_fetched = Signal(object)
+    station_api_problem = Signal(str)
     poll_error = Signal(object)
     status_changed = Signal(object)
 
@@ -36,10 +41,20 @@ class PollWorker(QObject):
         *,
         interval_s: float = 3.0,
         backoff: ExponentialBackoff | None = None,
+        feed_high_water: Callable[[], int | None] | None = None,
+        feed_enabled: Callable[[], bool] | None = None,
+        on_riker_epoch: Callable[[str], bool] | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._client = client
+        # Höchste schon verarbeitete Order-ID (Ledger); Basis für den Nachhol-Feed
+        self._feed_high_water = feed_high_water
+        self._feed_enabled = feed_enabled
+        # Meldet die RIKER-Epoche; True = RIKER wurde zurückgesetzt
+        self._on_riker_epoch = on_riker_epoch
+        self._feed_after_id: int | None = None
+        self._station_api_ok: bool | None = None
         self._interval_s = float(interval_s)
         self._backoff = backoff or ExponentialBackoff(
             initial=interval_s,
@@ -114,6 +129,7 @@ class PollWorker(QObject):
         self.status_changed.emit(self._status.model_copy(deep=True))
 
         try:
+            self._check_station_api()
             orders = self._client.get_open_orders()
         except SpockError as exc:
             self._handle_error(exc)
@@ -125,6 +141,9 @@ class PollWorker(QObject):
             self.status_changed.emit(self._status.model_copy(deep=True))
             self.orders_fetched.emit(orders)
             self.settlements_fetched.emit(self._fetch_settlements())
+            unprinted = self._fetch_unprinted()
+            if unprinted is not None:
+                self.unprinted_fetched.emit(unprinted)
             if self._backoff.reset_on_success:
                 self._backoff.reset()
             if self._running:
@@ -141,6 +160,74 @@ class PollWorker(QObject):
         except Exception:  # noqa: BLE001
             logger.exception("PollWorker: unexpected settlement poll error")
         return []
+
+    def _check_station_api(self) -> None:
+        """Prüft die RIKER-Stations-API und erkennt einen RIKER-Reset (Epoche).
+
+        Läuft vor dem Order-Abruf, damit ein geleertes Ledger schon gilt, wenn
+        die neue Bestellliste ausgewertet wird. Netzwerkfehler gehen an den
+        normalen Poll-Fehlerpfad.
+        """
+        if not getattr(self._client, "station", None):
+            return
+        info = self._client.get_station_info()
+        if info is None:
+            if self._station_api_ok is not False:
+                msg = (
+                    "RIKER hat keine Stations-API – riker.station_ack ist aktiv, "
+                    "aber Nachhol-Feed und Druckbestätigung sind aus."
+                )
+                logger.error("event=station_api_missing")
+                self.station_api_problem.emit(msg)
+            self._station_api_ok = False
+            return
+        self._station_api_ok = True
+        epoch = str(info.get("ordersEpoch") or "")
+        if epoch and self._on_riker_epoch is not None:
+            try:
+                reset = self._on_riker_epoch(epoch)
+            except Exception:  # noqa: BLE001
+                logger.exception("event=riker_epoch_apply_failed")
+                return
+            if reset:
+                # Neue RIKER-Epoche: alle Bestellungen darin sind neu
+                logger.warning("event=riker_reset_detected epoch=%s", epoch)
+                self._feed_after_id = 0
+
+    def _fetch_unprinted(self) -> list | None:
+        """Nachhol-Feed der RIKER-Stations-API; ``None`` = nichts zu melden.
+
+        Die Untergrenze (``after_id``) wird einmal pro Prozess festgelegt: die
+        höchste schon verarbeitete Order-ID aus dem Ledger. Ohne Ledger
+        (Neuinstallation) gilt die höchste ID, die RIKER beim ersten Abruf
+        liefert – alte Bestellungen werden also nicht nachgedruckt.
+        """
+        if not getattr(self._client, "station", None) or not self._station_api_ok:
+            return None
+        if self._feed_enabled is not None and not self._feed_enabled():
+            return None
+        try:
+            if self._feed_after_id is None:
+                high_water = self._feed_high_water() if self._feed_high_water else None
+                if high_water is None:
+                    existing = self._client.get_unprinted_orders(0)
+                    self._feed_after_id = max((o.id for o in existing), default=0)
+                    logger.info(
+                        "event=station_feed_baseline after_id=%s source=riker",
+                        self._feed_after_id,
+                    )
+                    return None
+                self._feed_after_id = high_water
+                logger.info(
+                    "event=station_feed_baseline after_id=%s source=ledger",
+                    high_water,
+                )
+            return self._client.get_unprinted_orders(self._feed_after_id)
+        except SpockError as exc:
+            logger.warning("PollWorker: unprinted feed failed (%s)", exc)
+        except Exception:  # noqa: BLE001
+            logger.exception("PollWorker: unexpected unprinted feed error")
+        return None
 
     def _handle_error(self, exc: BaseException) -> None:
         kind = type(exc).__name__

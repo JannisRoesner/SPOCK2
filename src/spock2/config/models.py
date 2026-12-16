@@ -11,6 +11,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 StationRole = Literal["kitchen", "counter"]
 PrinterRoleName = Literal["kitchen", "counter", "small"]
+FallbackRoleName = Literal["", "kitchen", "counter", "small"]
 LogFormat = Literal["keyvalue", "json"]
 PrintTransportMode = Literal["auto", "cups", "winspool", "file"]
 UiTheme = Literal["light", "dark"]
@@ -21,6 +22,11 @@ class RikerConfig(BaseModel):
     connect_timeout_s: float = 3.0
     read_timeout_s: float = 10.0
     complete_retries: int = Field(default=2, ge=0)
+    # Mehrstationsbetrieb mit RIKER-Stations-API (Druckbestätigung + Erledigt
+    # pro Station). Braucht ein RIKER mit ``POST /api/orders/:id/printed``.
+    station_ack: bool = False
+    # Kennung dieser Station gegenüber RIKER; leer = ``routing.station_role``.
+    station_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,32}$")
 
 
 class PicardConfig(BaseModel):
@@ -107,6 +113,20 @@ class ProfileConfig(BaseModel):
 class RoutingConfig(BaseModel):
     station_role: StationRole = "kitchen"
     category_routing: dict[str, list[PrinterRoleName]] = Field(default_factory=dict)
+    # Mehrstationsbetrieb: Rollen, die *dieses* Gerät druckt. Leer = alle
+    # (Ein-Geräte-Betrieb wie bisher). Jobs für andere Rollen entstehen nicht.
+    served_roles: list[PrinterRoleName] = Field(default_factory=list)
+    # Rolle für Positionen ohne Kategorie-Regel. Leer = ``station_role``.
+    # Im Mehrstationsbetrieb auf allen Geräten gleich setzen, sonst druckt
+    # jede Station unbekannte Kategorien an ihre eigene Stationsrolle.
+    fallback_role: FallbackRoleName = ""
+
+    @field_validator("served_roles", mode="before")
+    @classmethod
+    def _coerce_served(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [value] if value.strip() else []
+        return value
 
     @field_validator("category_routing", mode="before")
     @classmethod
@@ -127,6 +147,9 @@ class PrintConfig(BaseModel):
     auto_print_new_notes: bool = True
     auto_print_new_settlements: bool = True
     auto_complete_after_print: bool = False
+    # Nach Neustart Bestellungen nachdrucken, die seit dem letzten gedruckten
+    # Auftrag (höchste ID im Ledger) neu und noch offen sind.
+    catch_up_after_restart: bool = True
     transport: PrintTransportMode = "auto"
     default_copies: int = Field(default=1, ge=1)
     max_attempts: int = Field(default=5, ge=1)
@@ -187,6 +210,12 @@ class AppConfig(BaseModel):
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     db: DbConfig = Field(default_factory=DbConfig)
     diagnostics: DiagnosticsConfig = Field(default_factory=DiagnosticsConfig)
+
+    def riker_station(self) -> str | None:
+        """Stations-Kennung für die RIKER-Stations-API, ``None`` wenn aus."""
+        if not self.riker.station_ack:
+            return None
+        return self.riker.station_id.strip() or self.routing.station_role
 
     def printer_for_role(self, role: PrinterRoleName) -> PrinterConfig | None:
         for printer in self.printers.values():

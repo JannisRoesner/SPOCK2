@@ -68,9 +68,12 @@ class RikerClient:
         connect_timeout: float = 3.0,
         read_timeout: float = 10.0,
         ca_bundle: str | None = None,
+        station: str | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        # Stations-Kennung für die RIKER-Stations-API (None = Ein-Geräte-Betrieb)
+        self.station = (station or "").strip() or None
         verify: bool | str = ssl_verify
         if ca_bundle:
             verify = ca_bundle
@@ -122,8 +125,96 @@ class RikerClient:
 
         Raises typed errors on failure — never silently returns ``[]``.
         An empty list is only returned when the API responds with ``[]``.
+
+        Mit ``station`` liefert RIKER nur Bestellungen, die diese Station noch
+        nicht erledigt hat.
         """
-        response = self._request("GET", "/api/orders", params={"status": "open"})
+        params = {"status": "open"}
+        if self.station:
+            params["station"] = self.station
+        response = self._request("GET", "/api/orders", params=params)
+        orders = self._parse_orders(response)
+        logger.info("Retrieved %d open orders from RIKER", len(orders))
+        return orders
+
+    def get_unprinted_orders(self, after_id: int) -> list[Order]:
+        """
+        Bestellungen mit ``id > after_id``, deren Druck diese Station noch nicht
+        bestätigt hat – unabhängig vom Status (auch bezahlt/erledigt).
+
+        ``GET /api/orders?station=…&unprinted=1&after_id=…``; nur mit ``station``.
+        """
+        if not self.station:
+            raise ValidationError("get_unprinted_orders braucht eine Station")
+        response = self._request(
+            "GET",
+            "/api/orders",
+            params={
+                "station": self.station,
+                "unprinted": "1",
+                "after_id": str(max(0, int(after_id))),
+            },
+        )
+        floor = max(0, int(after_id))
+        # Schutz gegen Server ohne Stations-API, die die Filter ignorieren
+        orders = [o for o in self._parse_orders(response) if o.id > floor]
+        logger.debug("Retrieved %d unprinted orders from RIKER", len(orders))
+        return orders
+
+    def get_station_info(self) -> dict[str, Any] | None:
+        """``GET /api/station-info``; ``None``, wenn RIKER keine Stations-API hat."""
+        try:
+            response = self._request("GET", "/api/station-info")
+        except HttpStatusError as exc:
+            if exc.status_code in {404, 405}:
+                return None
+            raise
+        try:
+            payload = response.json()
+        except ValueError:
+            return None
+        if not isinstance(payload, dict) or not payload.get("stationApi"):
+            return None
+        return payload
+
+    def mark_printed(self, order_id: int, *, skipped: bool = False) -> None:
+        """Bestätigt den Druck für diese Station (``POST /api/orders/:id/printed``).
+
+        ``skipped=True``: Die Bestellung hat nichts für diese Station. RIKER
+        nimmt sie aus dem Feed, ohne dass die Station als „arbeitet daran“ gilt.
+        """
+        if not self.station:
+            raise ValidationError("mark_printed braucht eine Station")
+        body: dict[str, Any] = {"station": self.station}
+        if skipped:
+            body["skipped"] = True
+        response = self._request(
+            "POST",
+            f"/api/orders/{order_id}/printed",
+            json=body,
+        )
+        self._raise_if_rejected(response, f"printed order {order_id}")
+        logger.info(
+            "Confirmed %s of RIKER order %s for %s",
+            "skip" if skipped else "print",
+            order_id,
+            self.station,
+        )
+
+    @staticmethod
+    def _raise_if_rejected(response: httpx.Response, what: str) -> None:
+        try:
+            payload = response.json()
+        except ValueError:
+            return
+        if isinstance(payload, dict) and payload.get("ok") is False:
+            raise HttpStatusError(
+                f"RIKER rejected {what}: {payload}",
+                status_code=response.status_code,
+            )
+
+    @staticmethod
+    def _parse_orders(response: httpx.Response) -> list[Order]:
         try:
             payload = response.json()
         except ValueError as exc:
@@ -138,19 +229,23 @@ class RikerClient:
             )
 
         try:
-            orders = [Order.model_validate(item) for item in payload]
+            return [Order.model_validate(item) for item in payload]
         except PydanticValidationError as exc:
             raise ValidationError(
                 f"RIKER order payload failed validation: {exc}",
                 cause=exc,
             ) from exc
 
-        logger.info("Retrieved %d open orders from RIKER", len(orders))
-        return orders
-
     def complete_order(self, order_id: int) -> None:
-        """Mark an order complete via ``POST /api/orders/:id/complete``."""
-        response = self._request("POST", f"/api/orders/{order_id}/complete")
+        """Mark an order complete via ``POST /api/orders/:id/complete``.
+
+        Mit ``station`` nur für diese Station; RIKER schließt die Bestellung,
+        sobald alle druckenden Stationen sie erledigt haben.
+        """
+        kwargs: dict[str, Any] = {}
+        if self.station:
+            kwargs["json"] = {"station": self.station}
+        response = self._request("POST", f"/api/orders/{order_id}/complete", **kwargs)
         try:
             payload = response.json()
         except ValueError:

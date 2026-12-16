@@ -15,12 +15,15 @@ from spock2.domain.status import ApiStatus
 logger = logging.getLogger(__name__)
 
 NewOrdersCallback = Callable[[list[Order]], None]
+# Liefert die höchste bereits verarbeitete Order-ID (oder None = unbekannt).
+HighWaterCallback = Callable[[], int | None]
 
 
 class CompleteWorker(QObject):
     """Führt ``RikerClient.complete_order`` im Worker-Thread aus."""
 
     finished = Signal(int, bool, object)  # order_id, ok, error|None
+    printed_acked = Signal(int, bool, object)  # order_id, ok, error|None
 
     def __init__(self, riker_client: Any, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -38,6 +41,17 @@ class CompleteWorker(QObject):
             logger.info("event=complete_ok order_id=%s", order_id)
             self.finished.emit(order_id, True, None)
 
+    @Slot(int, bool)
+    def mark_printed(self, order_id: int, skipped: bool) -> None:
+        """Bestätigt den Druck dieser Station auf RIKER (Stations-API)."""
+        try:
+            self._riker.mark_printed(order_id, skipped=skipped)
+        except Exception as exc:  # noqa: BLE001 – nächster Feed versucht es erneut
+            logger.warning("event=printed_ack_failed order_id=%s err=%s", order_id, exc)
+            self.printed_acked.emit(order_id, False, exc)
+        else:
+            self.printed_acked.emit(order_id, True, None)
+
 
 class OrderService(QObject):
     """Hält die letzte gute Bestellliste und steuert Complete/Auto-Print-Diff."""
@@ -47,21 +61,25 @@ class OrderService(QObject):
     complete_finished = Signal(int, bool, object)  # order_id, ok, error
     new_orders_detected = Signal(object)  # list[Order]
     _request_complete = Signal(int)
+    _request_printed_ack = Signal(int, bool)
 
     def __init__(
         self,
         riker_client: Any,
         *,
         on_new_orders: NewOrdersCallback | None = None,
+        catch_up_after_id: HighWaterCallback | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._riker = riker_client
         self._on_new_orders = on_new_orders
+        self._catch_up_after_id = catch_up_after_id
         self._orders: list[Order] = []
         self._known_ids: set[int] = set()
         self._bootstrapped = False
         self._completing_ids: set[int] = set()
+        self._acking_ids: set[int] = set()
         self._cache_updated_at: datetime | None = None
         self._api_status = ApiStatus()
 
@@ -70,6 +88,8 @@ class OrderService(QObject):
         self._complete_worker.moveToThread(self._complete_thread)
         self._request_complete.connect(self._complete_worker.complete)
         self._complete_worker.finished.connect(self._on_complete_finished)
+        self._request_printed_ack.connect(self._complete_worker.mark_printed)
+        self._complete_worker.printed_acked.connect(self._on_printed_acked)
         self._complete_thread.start()
 
     @property
@@ -126,8 +146,19 @@ class OrderService(QObject):
                 if order.id not in self._known_ids:
                     freshly_seen.append(order)
         else:
-            # Erster Poll: kein Auto-Print-Sturm für bereits offene Orders
+            # Erster Poll: kein Auto-Print-Sturm für bereits offene Orders.
+            # Ausnahme: Orders, die nach dem zuletzt verarbeiteten Auftrag
+            # kamen (z. B. während eines Neustarts) – die werden nachgedruckt.
             self._bootstrapped = True
+            high_water = self._resolve_high_water()
+            if high_water is not None:
+                freshly_seen = [o for o in parsed if o.id > high_water]
+                if freshly_seen:
+                    logger.info(
+                        "event=catch_up_after_restart high_water=%s ids=%s",
+                        high_water,
+                        [o.id for o in freshly_seen],
+                    )
 
         self._orders = parsed
         self._known_ids = new_ids
@@ -148,6 +179,15 @@ class OrderService(QObject):
                     self._on_new_orders(freshly_seen)
                 except Exception:  # noqa: BLE001
                     logger.exception("event=on_new_orders_callback_failed")
+
+    def _resolve_high_water(self) -> int | None:
+        if self._catch_up_after_id is None:
+            return None
+        try:
+            return self._catch_up_after_id()
+        except Exception:  # noqa: BLE001 – Nachdruck ist Best-Effort
+            logger.exception("event=catch_up_high_water_failed")
+            return None
 
     @Slot(object)
     def apply_poll_error(self, err: object) -> None:
@@ -172,6 +212,18 @@ class OrderService(QObject):
         self.orders_changed.emit(self.orders)
         self._request_complete.emit(order_id)
         return True
+
+    def ack_printed(self, order_id: int, *, skipped: bool = False) -> bool:
+        """Startet asynchrone Druckbestätigung. False wenn schon unterwegs."""
+        if order_id in self._acking_ids:
+            return False
+        self._acking_ids.add(order_id)
+        self._request_printed_ack.emit(order_id, skipped)
+        return True
+
+    @Slot(int, bool, object)
+    def _on_printed_acked(self, order_id: int, _ok: bool, _error: object) -> None:
+        self._acking_ids.discard(order_id)
 
     def mark_connecting(self) -> None:
         self._api_status.mark_connecting()

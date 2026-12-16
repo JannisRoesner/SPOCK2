@@ -19,6 +19,28 @@ def _station_role(routing: RoutingConfig) -> PrinterRole:
     return PrinterRole(routing.station_role)
 
 
+def _fallback_role(routing: RoutingConfig) -> PrinterRole:
+    """Rolle für Positionen ohne Kategorie-Regel (Default: Stationsrolle)."""
+    if routing.fallback_role:
+        return PrinterRole(routing.fallback_role)
+    return _station_role(routing)
+
+
+def serves_role(routing: RoutingConfig, role: PrinterRole) -> bool:
+    """True, wenn dieses Gerät Jobs für ``role`` druckt.
+
+    Ohne ``served_roles`` (Ein-Geräte-Betrieb) werden alle Rollen bedient.
+    """
+    if not routing.served_roles:
+        return True
+    return role.value in routing.served_roles
+
+
+def serves_settlements(routing: RoutingConfig) -> bool:
+    """Abrechnungen druckt im Mehrstationsbetrieb nur die Theken-Station."""
+    return serves_role(routing, PrinterRole.COUNTER)
+
+
 def _category_map(routing: RoutingConfig) -> dict[str, list[PrinterRole]]:
     """casefold(category) → Rollenliste."""
     out: dict[str, list[PrinterRole]] = {}
@@ -43,30 +65,37 @@ def resolve_roles_for_order(
 ) -> list[PrinterRole]:
     """Ermittelt Zielrollen für eine Bestellung.
 
-    - ``station_role`` ist Default, wenn keine Kategorie-Regel greift.
+    - Die Fallback-Rolle (``fallback_role``, sonst ``station_role``) ist
+      Default, wenn keine Kategorie-Regel greift.
     - Treffen Regeln zu, werden eindeutige Rollen in Erstauftreten-Reihenfolge
-      gesammelt.
-    - Bleibt die Liste leer, fällt auf ``station_role`` zurück.
+      gesammelt; Positionen ohne Regel bringen die Fallback-Rolle mit.
+    - Bleibt die Liste leer, fällt auf die Fallback-Rolle zurück.
+    - Mit ``served_roles`` bleiben nur Rollen übrig, die dieses Gerät druckt
+      (die Liste kann dann leer sein).
     """
-    station = _station_role(routing)
+    fallback = _fallback_role(routing)
     cat_map = _category_map(routing)
     if not cat_map:
-        return [station]
+        return [r for r in [fallback] if serves_role(routing, r)]
 
     matched: list[PrinterRole] = []
     seen: set[PrinterRole] = set()
+    any_match = False
     for item in order.items:
         cat = (item.category or "").strip().casefold()
         if not cat or cat not in cat_map:
-            continue
-        for role in cat_map[cat]:
+            roles = [fallback]
+        else:
+            any_match = True
+            roles = cat_map[cat]
+        for role in roles:
             if role not in seen:
                 seen.add(role)
                 matched.append(role)
 
-    if not matched:
-        return [station]
-    return matched
+    if not any_match or not matched:
+        matched = [fallback]
+    return [r for r in matched if serves_role(routing, r)]
 
 
 def resolve_role_for_note(routing: RoutingConfig) -> PrinterRole:
@@ -112,11 +141,11 @@ def items_for_role(
 ) -> list[OrderItem]:
     """Filtert Positionen für eine Zielrolle.
 
-    Ohne Kategorie-Treffer (Stations-Fallback): alle Items.
+    Ohne Kategorie-Treffer (Fallback): alle Items.
     Mit Regeln: Items, deren Kategorie die Rolle enthält; unmapped Items
-    gehen an die Stationsrolle.
+    gehen an die Fallback-Rolle (``fallback_role``, sonst Stationsrolle).
     """
-    station = _station_role(routing)
+    station = _fallback_role(routing)
     cat_map = _category_map(routing)
     if not cat_map:
         return list(order.items)

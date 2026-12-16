@@ -92,11 +92,56 @@ Ausgabe typischerweise unter `dist/spock2/`.
 | `[tls]` | `ssl_verify`, `ca_bundle` (siehe unten) |
 | `[polling]` / `[backoff]` | Poll-Intervall, Exponential Backoff |
 | `[printers.*]` | Rolle → `queue` + Profil |
-| `[routing]` | `station_role`, Kategorie→Rollen |
+| `[routing]` | `station_role`, Kategorie→Rollen, `served_roles`, `fallback_role` |
 | `[print]` | Auto-Print, `transport`, Retries |
 | `[ui]` | Vollbild / Kiosk / Theme |
 | `[logging]` / `[db]` | Log-Level, DB-Pfad |
 | `[diagnostics]` | Diagnose-Flags |
+
+### Zwei Stationen an einem RIKER (Küche + Theke)
+
+Jedes Tablet bekommt eine eigene Config. Kategorie-Routing und `fallback_role`
+sind auf beiden gleich, `station_role` und `served_roles` unterscheiden sich:
+
+```toml
+# Küche                                # Theke
+[riker]                                # [riker]
+station_ack = true                     # station_ack = true
+
+[routing]                              # [routing]
+station_role = "kitchen"               # station_role = "counter"
+served_roles = ["kitchen"]             # served_roles = ["counter"]
+fallback_role = "kitchen"              # fallback_role = "kitchen"
+
+[routing.category_routing]             # [routing.category_routing]
+"Getränke" = ["counter"]               # "Getränke" = ["counter"]
+"Speisen" = ["kitchen"]                # "Speisen" = ["kitchen"]
+
+[printers.kitchen]                     # [printers.counter]
+queue = "spock-kitchen"                # queue = "spock-counter"
+```
+
+- Jede Station legt nur Jobs für ihre `served_roles` an. Kategorien ohne Regel
+  gehen an `fallback_role` und damit an genau eine Station.
+- Abrechnungen druckt nur die Station mit `counter`.
+- `station_ack = true` nutzt die Stations-API von RIKER: Die Station bestätigt
+  jeden Druck (`POST /api/orders/:id/printed`) und holt alles nach, was sie noch
+  nicht bestätigt hat, auch wenn die Bestellung inzwischen bezahlt oder erledigt
+  ist. „Erledigt“ gilt dann nur für die eigene Station; RIKER schließt die
+  Bestellung, wenn alle druckenden Stationen fertig sind.
+- Ohne `station_ack` druckt SPOCK2 nach einem Neustart offene Bestellungen nach,
+  die seit der zuletzt verarbeiteten Bestellung neu sind
+  (`print.catch_up_after_restart`). Bestellungen, die während des Ausfalls
+  bezahlt oder erledigt wurden, fängt nur `station_ack` auf.
+- `print.auto_complete_after_print` auf beiden Stationen auf `false` lassen.
+- PICARD-Zettel gehen an die `station_role`. Sollen sie nur in der Küche
+  kommen, an der Theke `picard.enabled = false` setzen.
+- Nach einem Admin-Reset in RIKER beginnen die IDs wieder bei 1. Mit
+  `station_ack` erkennt SPOCK2 das an der RIKER-Epoche und leert sein
+  RIKER-Ledger selbst. Ohne `station_ack` die SPOCK2-Datenbank der Stationen
+  von Hand leeren, sonst gelten alte IDs als gedruckt.
+- Meldet die Statusleiste „RIKER hat keine Stations-API“, ist `station_ack`
+  an, aber RIKER noch zu alt.
 
 ### HTTPS mit eigenem Zertifikat
 

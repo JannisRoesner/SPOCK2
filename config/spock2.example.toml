@@ -9,6 +9,12 @@ connect_timeout_s = 3.0
 read_timeout_s = 10.0
 # Complete-Retries bei transienten Fehlern
 complete_retries = 2
+# Mehrstationsbetrieb (z. B. Küche + Theke an einem RIKER): Druckbestätigung
+# und „Erledigt“ pro Station. Braucht ein RIKER mit Stations-API
+# (POST /api/orders/:id/printed). Aus = bisheriges Verhalten.
+station_ack = false
+# Stations-Kennung gegenüber RIKER (A–Z a–z 0–9 _ -); leer = routing.station_role
+station_id = ""
 
 [picard]
 enabled = true
@@ -95,6 +101,13 @@ capabilities = ["escpos"]
 # Stationsmodus: kitchen | counter
 # Bestimmt, welche Rollen diese Station bedient, wenn keine Kategorie-Regel greift.
 station_role = "kitchen"
+# Mehrstationsbetrieb: Rollen, die DIESES Gerät druckt. Leer = alle (ein Gerät).
+# Küche: ["kitchen"], Theke: ["counter"]. Jobs für andere Rollen entstehen nicht;
+# Abrechnungen druckt nur die Station mit "counter".
+served_roles = []
+# Rolle für Positionen ohne Kategorie-Regel; leer = station_role.
+# Im Mehrstationsbetrieb auf allen Geräten gleich setzen (z. B. "kitchen").
+fallback_role = ""
 # Kategorie → Rollen (eine Bestellung kann mehrere PrintJobs erzeugen)
 # Schlüssel = Kategorie-Name aus RIKER (case-insensitive Match empfohlen in App)
 [routing.category_routing]
@@ -110,6 +123,9 @@ auto_print_new_notes = true
 auto_print_new_settlements = true
 # Druck ≠ Erledigt: kein automatisches Complete nach Druck
 auto_complete_after_print = false
+# Nach Neustart offene Bestellungen nachdrucken, die seit der zuletzt
+# verarbeiteten Bestellung neu sind
+catch_up_after_restart = true
 # Transport: auto (Linux→CUPS, Windows→WinSpool, sonst Datei) | cups | winspool | file
 transport = "auto"
 default_copies = 1

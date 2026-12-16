@@ -1,3 +1,13 @@
+spock2 (0.1.12-1) UNRELEASED; urgency=medium
+
+  * Multi-station mode (kitchen + counter on one RIKER): served roles,
+    shared fallback role, settlements only on the counter station.
+  * RIKER station API: print ack, catch-up feed, per-station completion,
+    reset detection via orders epoch.
+  * Catch up on open orders that arrived during a restart.
+
+ -- SPOCK2 Contributors <spock2@localhost>  Wed, 16 Dec 2026 10:55:00 +0100
+
 spock2 (0.1.11-1) UNRELEASED; urgency=medium
 
   * RIKER: poll GET /api/settlements and print close-out slips on the
