@@ -210,11 +210,16 @@ def test_station_client_requests(httpx_mock) -> None:  # type: ignore[no-untyped
     httpx_mock.add_response(
         url=f"{RIKER}/api/orders?status=open&station=kitchen", json=[order]
     )
+    old = {"id": 19, "table_number": "4", "items": []}
     httpx_mock.add_response(
-        url=f"{RIKER}/api/orders?station=kitchen&unprinted=1&after_id=20", json=[order]
+        url=f"{RIKER}/api/orders?station=kitchen&unprinted=1&after_id=20",
+        json=[old, order],  # alter RIKER ignoriert after_id → Client filtert
     )
     httpx_mock.add_response(
-        url=f"{RIKER}/api/orders/21/printed", method="POST", json={"ok": True}
+        url=f"{RIKER}/api/orders/21/printed",
+        method="POST",
+        json={"ok": True},
+        is_reusable=True,
     )
     httpx_mock.add_response(
         url=f"{RIKER}/api/orders/21/complete", method="POST", json={"ok": True}
@@ -223,10 +228,12 @@ def test_station_client_requests(httpx_mock) -> None:  # type: ignore[no-untyped
         assert [o.id for o in client.get_open_orders()] == [21]
         assert [o.id for o in client.get_unprinted_orders(20)] == [21]
         client.mark_printed(21)
+        client.mark_printed(21, skipped=True)
         client.complete_order(21)
     posts = [r for r in httpx_mock.get_requests() if r.method == "POST"]
     assert [_json.loads(r.content) for r in posts] == [
         {"station": "kitchen"},
+        {"station": "kitchen", "skipped": True},
         {"station": "kitchen"},
     ]
 
@@ -269,6 +276,7 @@ def test_feed_baseline_from_ledger(qcore: QCoreApplication) -> None:
 
     client = _FeedClient([5, 11, 12])
     worker = PollWorker(client, feed_high_water=lambda: 10)  # type: ignore[arg-type]
+    worker._station_api_ok = True
     assert [o.id for o in worker._fetch_unprinted() or []] == [11, 12]
     assert client.calls == [10]
 
@@ -278,6 +286,7 @@ def test_feed_baseline_fresh_install_skips_history(qcore: QCoreApplication) -> N
 
     client = _FeedClient([5, 9])
     worker = PollWorker(client, feed_high_water=lambda: None)  # type: ignore[arg-type]
+    worker._station_api_ok = True
     assert worker._fetch_unprinted() is None
     client._existing.append(10)
     assert [o.id for o in worker._fetch_unprinted() or []] == [10]
@@ -290,13 +299,14 @@ def test_feed_disabled_without_station(qcore: QCoreApplication) -> None:
     client = _FeedClient([1])
     client.station = None  # type: ignore[assignment]
     worker = PollWorker(client, feed_high_water=lambda: 0)  # type: ignore[arg-type]
+    worker._station_api_ok = True
     assert worker._fetch_unprinted() is None
     assert client.calls == []
 
 
 def test_order_ready_to_ack(tmp_path: Path) -> None:
     from spock2.domain.print_job import PrintJobStatus
-    from spock2.printing.station_ack import order_ready_to_ack
+    from spock2.printing.station_ack import order_ack_kind, order_ready_to_ack
 
     db = tmp_path / "a.db"
     orch = PrintOrchestrator(
@@ -309,6 +319,7 @@ def test_order_ready_to_ack(tmp_path: Path) -> None:
     (job_id,) = orch.enqueue_order(_mixed_order(32))
     with connection(db) as conn:
         assert order_ready_to_ack(conn, 31)  # nichts für die Küche
+        assert order_ack_kind(conn, 31) == "skipped"
         assert not order_ready_to_ack(conn, 32)  # Job noch pending
         print_jobs.mark_failed(conn, job_id, "Papier leer")
         assert not order_ready_to_ack(conn, 32)
@@ -318,4 +329,60 @@ def test_order_ready_to_ack(tmp_path: Path) -> None:
             "UPDATE print_jobs SET status = ? WHERE id = ?",
             (PrintJobStatus.COMPLETED.value, reprint_id),
         )
-        assert order_ready_to_ack(conn, 32)
+        assert order_ack_kind(conn, 32) == "printed"
+
+
+def test_station_info_missing_on_old_riker(httpx_mock) -> None:  # type: ignore[no-untyped-def]
+    from spock2.api.riker import RikerClient
+
+    httpx_mock.add_response(url=f"{RIKER}/api/station-info", status_code=404)
+    with RikerClient(RIKER, station="kitchen") as client:
+        assert client.get_station_info() is None
+
+
+class _InfoClient(_FeedClient):
+    def __init__(self, info: dict | None) -> None:
+        super().__init__([1, 2])
+        self.info = info
+
+    def get_station_info(self) -> dict | None:
+        return self.info
+
+
+def test_check_station_api_reports_missing_once(qcore: QCoreApplication) -> None:
+    from spock2.workers.poll_worker import PollWorker
+
+    worker = PollWorker(_InfoClient(None))  # type: ignore[arg-type]
+    problems: list[str] = []
+    worker.station_api_problem.connect(problems.append)
+    worker._check_station_api()
+    worker._check_station_api()
+    assert len(problems) == 1
+    assert worker._fetch_unprinted() is None
+
+
+def test_riker_reset_restarts_feed_from_zero(qcore: QCoreApplication) -> None:
+    from spock2.workers.poll_worker import PollWorker
+
+    client = _InfoClient({"stationApi": 1, "ordersEpoch": "e2"})
+    worker = PollWorker(client, on_riker_epoch=lambda epoch: epoch == "e2")  # type: ignore[arg-type]
+    worker._feed_after_id = 500
+    worker._check_station_api()
+    assert worker._feed_after_id == 0
+    assert [o.id for o in worker._fetch_unprinted() or []] == [1, 2]
+
+
+def test_apply_riker_epoch_clears_riker_ledger(tmp_path: Path) -> None:
+    from spock2.persistence import app_state
+
+    db = tmp_path / "e.db"
+    migrate(db)
+    with connection(db) as conn:
+        printed_sources.mark_auto_enqueued(conn, SourceType.RIKER_ORDER, "7")
+        printed_sources.mark_auto_enqueued(conn, SourceType.PICARD_NOTE, "n1")
+        assert app_state.apply_riker_epoch(conn, "a") is False  # erstes Mal
+        assert app_state.apply_riker_epoch(conn, "a") is False
+        assert printed_sources.was_auto_enqueued(conn, SourceType.RIKER_ORDER, "7")
+        assert app_state.apply_riker_epoch(conn, "b") is True
+        assert not printed_sources.was_auto_enqueued(conn, SourceType.RIKER_ORDER, "7")
+        assert printed_sources.was_auto_enqueued(conn, SourceType.PICARD_NOTE, "n1")

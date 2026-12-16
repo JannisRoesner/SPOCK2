@@ -10,7 +10,7 @@ from pathlib import Path
 from spock2.api.errors import DbError
 from spock2.domain.print_job import utc_now_iso
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SOURCE_TYPES = "'riker_order','riker_settlement','picard_note','manual_test'"
 
@@ -76,6 +76,15 @@ ALTER TABLE print_jobs_v2 RENAME TO print_jobs;
 CREATE UNIQUE INDEX IF NOT EXISTS ux_dedupe_auto
   ON print_jobs(source_type, source_id, target_role, payload_hash)
   WHERE is_reprint = 0 AND status NOT IN ('cancelled','failed');
+"""
+
+
+MIGRATION_V3_SQL = """
+CREATE TABLE IF NOT EXISTS app_state (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 """
 
 
@@ -150,4 +159,14 @@ def migrate(db_path: str | Path) -> int:
             except sqlite3.Error as exc:
                 raise DbError("Migration auf Version 2 fehlgeschlagen", cause=exc) from exc
             version = 2
+        if version < 3:
+            try:
+                conn.executescript(MIGRATION_V3_SQL)
+                conn.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (3, utc_now_iso()),
+                )
+            except sqlite3.Error as exc:
+                raise DbError("Migration auf Version 3 fehlgeschlagen", cause=exc) from exc
+            version = 3
         return version

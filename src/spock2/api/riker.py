@@ -155,21 +155,51 @@ class RikerClient:
                 "after_id": str(max(0, int(after_id))),
             },
         )
-        orders = self._parse_orders(response)
+        floor = max(0, int(after_id))
+        # Schutz gegen Server ohne Stations-API, die die Filter ignorieren
+        orders = [o for o in self._parse_orders(response) if o.id > floor]
         logger.debug("Retrieved %d unprinted orders from RIKER", len(orders))
         return orders
 
-    def mark_printed(self, order_id: int) -> None:
-        """Bestätigt den Druck für diese Station (``POST /api/orders/:id/printed``)."""
+    def get_station_info(self) -> dict[str, Any] | None:
+        """``GET /api/station-info``; ``None``, wenn RIKER keine Stations-API hat."""
+        try:
+            response = self._request("GET", "/api/station-info")
+        except HttpStatusError as exc:
+            if exc.status_code in {404, 405}:
+                return None
+            raise
+        try:
+            payload = response.json()
+        except ValueError:
+            return None
+        if not isinstance(payload, dict) or not payload.get("stationApi"):
+            return None
+        return payload
+
+    def mark_printed(self, order_id: int, *, skipped: bool = False) -> None:
+        """Bestätigt den Druck für diese Station (``POST /api/orders/:id/printed``).
+
+        ``skipped=True``: Die Bestellung hat nichts für diese Station. RIKER
+        nimmt sie aus dem Feed, ohne dass die Station als „arbeitet daran“ gilt.
+        """
         if not self.station:
             raise ValidationError("mark_printed braucht eine Station")
+        body: dict[str, Any] = {"station": self.station}
+        if skipped:
+            body["skipped"] = True
         response = self._request(
             "POST",
             f"/api/orders/{order_id}/printed",
-            json={"station": self.station},
+            json=body,
         )
         self._raise_if_rejected(response, f"printed order {order_id}")
-        logger.info("Confirmed print of RIKER order %s for %s", order_id, self.station)
+        logger.info(
+            "Confirmed %s of RIKER order %s for %s",
+            "skip" if skipped else "print",
+            order_id,
+            self.station,
+        )
 
     @staticmethod
     def _raise_if_rejected(response: httpx.Response, what: str) -> None:

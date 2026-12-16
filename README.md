@@ -136,8 +136,12 @@ queue = "spock-kitchen"                # queue = "spock-counter"
 - `print.auto_complete_after_print` auf beiden Stationen auf `false` lassen.
 - PICARD-Zettel gehen an die `station_role`. Sollen sie nur in der Küche
   kommen, an der Theke `picard.enabled = false` setzen.
-- Nach einem Admin-Reset in RIKER (IDs beginnen wieder bei 1) auch die
-  SPOCK2-Datenbank der Stationen leeren, sonst gelten alte IDs als gedruckt.
+- Nach einem Admin-Reset in RIKER beginnen die IDs wieder bei 1. Mit
+  `station_ack` erkennt SPOCK2 das an der RIKER-Epoche und leert sein
+  RIKER-Ledger selbst. Ohne `station_ack` die SPOCK2-Datenbank der Stationen
+  von Hand leeren, sonst gelten alte IDs als gedruckt.
+- Meldet die Statusleiste „RIKER hat keine Stations-API“, ist `station_ack`
+  an, aber RIKER noch zu alt.
 
 ### HTTPS mit eigenem Zertifikat
 

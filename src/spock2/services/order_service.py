@@ -41,11 +41,11 @@ class CompleteWorker(QObject):
             logger.info("event=complete_ok order_id=%s", order_id)
             self.finished.emit(order_id, True, None)
 
-    @Slot(int)
-    def mark_printed(self, order_id: int) -> None:
+    @Slot(int, bool)
+    def mark_printed(self, order_id: int, skipped: bool) -> None:
         """Bestätigt den Druck dieser Station auf RIKER (Stations-API)."""
         try:
-            self._riker.mark_printed(order_id)
+            self._riker.mark_printed(order_id, skipped=skipped)
         except Exception as exc:  # noqa: BLE001 – nächster Feed versucht es erneut
             logger.warning("event=printed_ack_failed order_id=%s err=%s", order_id, exc)
             self.printed_acked.emit(order_id, False, exc)
@@ -61,7 +61,7 @@ class OrderService(QObject):
     complete_finished = Signal(int, bool, object)  # order_id, ok, error
     new_orders_detected = Signal(object)  # list[Order]
     _request_complete = Signal(int)
-    _request_printed_ack = Signal(int)
+    _request_printed_ack = Signal(int, bool)
 
     def __init__(
         self,
@@ -213,12 +213,12 @@ class OrderService(QObject):
         self._request_complete.emit(order_id)
         return True
 
-    def ack_printed(self, order_id: int) -> bool:
+    def ack_printed(self, order_id: int, *, skipped: bool = False) -> bool:
         """Startet asynchrone Druckbestätigung. False wenn schon unterwegs."""
         if order_id in self._acking_ids:
             return False
         self._acking_ids.add(order_id)
-        self._request_printed_ack.emit(order_id)
+        self._request_printed_ack.emit(order_id, skipped)
         return True
 
     @Slot(int, bool, object)
