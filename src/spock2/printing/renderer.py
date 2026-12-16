@@ -41,7 +41,8 @@ def _group_by_category(items: list[OrderItem]) -> OrderedDict[str, list[OrderIte
 
 
 # ``Links          Rechts``: mindestens zwei Leerzeichen trennen die Spalten.
-_ROW_RE = re.compile(r"^(?P<left>.*?\S)\s{2,}(?P<right>\S(?:.*\S)?)$")
+# Getrennt wird am letzten Lauf, damit Labels selbst Doppel-Leerzeichen enthalten dürfen.
+_ROW_RE = re.compile(r"^(?P<left>.*\S)\s{2,}(?P<right>\S+(?: \S+)*)$")
 # Ab so vielen führenden Leerzeichen gilt eine Zeile als zentriert.
 _CENTER_INDENT = 3
 
@@ -57,6 +58,8 @@ def fit_preformatted_lines(text: str, width: int) -> list[str]:
     source = [raw.rstrip() for raw in text.splitlines()]
     if all(len(line) <= width for line in source):
         return source
+    # Zeilen, die bis an den rechten Rand der Vorlage reichen, sind rechtsbündig.
+    source_width = max(len(line) for line in source)
     out: list[str] = []
     for raw in source:
         line = raw.rstrip()
@@ -67,6 +70,10 @@ def fit_preformatted_lines(text: str, width: int) -> list[str]:
         if set(stripped) <= {"=", "-"} and len(stripped) >= 3:
             out.append(stripped[0] * width)
             continue
+        match = _ROW_RE.match(line)
+        if match and len(line) == source_width:
+            out.extend(_fit_row(match.group("left"), match.group("right"), width))
+            continue
         indent = len(line) - len(line.lstrip(" "))
         if indent >= _CENTER_INDENT:
             out.extend(_center_wrapped(stripped, width))
@@ -74,21 +81,24 @@ def fit_preformatted_lines(text: str, width: int) -> list[str]:
         if len(line) <= width:
             out.append(line)
             continue
-        match = _ROW_RE.match(line)
         if match:
-            out.append(_fit_row(match.group("left"), match.group("right"), width))
+            out.extend(_fit_row(match.group("left"), match.group("right"), width))
             continue
         out.extend(_wrap_words(line, width))
     return out
 
 
-def _fit_row(left: str, right: str, width: int) -> str:
-    if len(right) >= width - 1:
-        return (left + " " + right)[: max(width, len(right))]
+def _fit_row(left: str, right: str, width: int) -> list[str]:
+    """``left`` links, ``right`` rechtsbündig; der Wert wird nie gekürzt."""
     max_left = width - len(right) - 1
+    if max_left < 2:
+        # Kein Platz für beides: Label (gekürzt) und Wert in eigenen Zeilen.
+        label = left if len(left) <= width else left[: max(1, width - 1)] + "."
+        values = _wrap_words(right, width)
+        return [label, *(v.rjust(width) for v in values)]
     if len(left) > max_left:
-        left = left[: max(1, max_left - 1)] + "."
-    return left + " " * (width - len(left) - len(right)) + right
+        left = left[: max_left - 1] + "."
+    return [left + " " * (width - len(left) - len(right)) + right]
 
 
 def _center_wrapped(text: str, width: int) -> list[str]:

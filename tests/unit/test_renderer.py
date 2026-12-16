@@ -12,7 +12,7 @@ from spock2.printing.profiles.pos5890k import POS5890K
 from spock2.printing.profiles.tsp100 import TSP100
 from spock2.printing.receipt_fonts import build_receipt_fonts
 from spock2.printing.receipt_pdf import TextOp, layout_receipt
-from spock2.printing.renderer import ReceiptRenderer
+from spock2.printing.renderer import ReceiptRenderer, fit_preformatted_lines
 
 
 def test_umlauts_and_euro_preserved() -> None:
@@ -183,6 +183,31 @@ def test_settlement_pdf_stays_inside_printable_width() -> None:
     for op in layout.ops:
         if isinstance(op, TextOp):
             assert op.x + fonts.text_width(op.text, op.size) <= layout.page_w + 0.01, op.text
+
+
+def test_fit_indented_row_keeps_value_right() -> None:
+    text = (
+        "==========================================\n"
+        "            13.09.2026  19:17\n"
+        "    Bar                          120,00 EUR\n"
+        "Umsatz  bar                  1.428,50 EUR\n"
+    )
+    lines = fit_preformatted_lines(text, 32)
+    assert all(len(line) <= 32 for line in lines)
+    assert lines[1] == "       13.09.2026  19:17"
+    assert lines[2] == "    Bar               120,00 EUR"
+    assert lines[3] == "Umsatz  bar         1.428,50 EUR"
+
+
+def test_fit_row_never_cuts_long_value() -> None:
+    value = "1.234.567.890.123,45 EUR (inkl. Trinkgeld)"
+    text = "Umsatz bezahlt  " + value + "\n" + "=" * 60
+    lines = fit_preformatted_lines(text, 32)
+    assert all(len(line) <= 32 for line in lines)
+    assert lines[0] == "Umsatz bezahlt"
+    joined = " ".join(line.strip() for line in lines[1:-1])
+    assert joined == value
+    assert all(line.endswith(line.strip()) for line in lines[1:-1])
 
 
 def test_settlement_fits_58mm() -> None:
