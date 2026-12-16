@@ -134,6 +134,25 @@ def create_picard(config: AppConfig) -> PicardClient | None:
     )
 
 
+def api_client_settings(config: AppConfig) -> tuple[object, ...]:
+    """Alles, woraus ``create_riker``/``create_picard`` ihre Clients bauen."""
+    r, p, t = config.riker, config.picard, config.tls
+    return (
+        r.base_url,
+        r.connect_timeout_s,
+        r.read_timeout_s,
+        config.riker_station(),
+        p.enabled,
+        p.base_url,
+        p.connect_timeout_s,
+        p.read_timeout_s,
+        p.session_id,
+        tuple(p.kitchen_note_types),
+        t.ssl_verify,
+        t.ca_bundle,
+    )
+
+
 class ApplicationController(QObject):
     """Hält Worker-Threads und verdrahtet Services ↔ UI."""
 
@@ -202,6 +221,8 @@ class ApplicationController(QObject):
         self._cups_timer: QTimer | None = None
         self._health_timer: QTimer | None = None
         self._auto_complete_inflight: set[int] = set()
+        # Abgelöste API-Clients, die nach einer Karenzzeit geschlossen werden
+        self._retired_clients: list[object] = []
 
         self.window = MainWindow(
             config,
@@ -331,6 +352,7 @@ class ApplicationController(QObject):
             Optionale Hinweis-Meldung für den Admin-Dialog (z. B. Neustart).
         """
         old = self.config
+        api_changed = api_client_settings(old) != api_client_settings(new)
         transport_changed = old.print.transport != new.print.transport
         picard_enable_changed = old.picard.enabled != new.picard.enabled
         need_restart = transport_changed or (
@@ -365,7 +387,12 @@ class ApplicationController(QObject):
 
         # Auch ohne persistente Datei laufen Clients und UI mit den neuen Werten
         # weiter – sonst zeigt der Dialog Werte, die nirgends gelten.
-        self._rebind_api_clients()
+        # Clients nur bei geänderten Verbindungsdaten neu aufbauen: ein Druck-
+        # oder Darstellungs-Haken darf laufende Verbindungen nicht anfassen.
+        if api_changed:
+            self._rebind_api_clients()
+        else:
+            logger.info("event=api_rebind_skipped reason=unchanged")
         self._apply_poll_intervals()
         self._refresh_printer_role_queues()
         self.window.refresh_appearance()
@@ -418,6 +445,14 @@ class ApplicationController(QObject):
         return "\n".join(lines)
 
     def _rebind_api_clients(self) -> None:
+        """Baut RIKER-/PICARD-Clients mit der aktuellen Config neu auf.
+
+        Die Poll-Worker übernehmen den neuen Client vor ihrem nächsten Abruf
+        selbst (``offer_client``). Alte Clients werden erst nach einer
+        Karenzzeit geschlossen: Ein Request, der beim Speichern gerade läuft,
+        endet sonst mit „client has been closed“ – und ein Worker, der den
+        Tausch verpasst, pollt bis zum Neustart nur noch Fehler.
+        """
         logger.info(
             "event=api_rebind riker=%s picard=%s ssl_verify=%s ca_bundle=%s",
             self.config.riker.base_url,
@@ -430,16 +465,11 @@ class ApplicationController(QObject):
         self.order_service.set_client(self.riker)
         self.settlement_service.set_client(self.riker)
         if self._poll_worker is not None:
-            # Q_ARG(object, ...) ist in PySide6 nicht registriert → RuntimeError.
-            # Pending-Attribut + parameterloser Slot mit BlockingQueuedConnection.
-            self._poll_worker._pending_client = self.riker
+            self._poll_worker.offer_client(self.riker)
             QMetaObject.invokeMethod(
-                self._poll_worker,
-                "apply_pending_client",
-                Qt.ConnectionType.BlockingQueuedConnection,
+                self._poll_worker, "poll_once", Qt.ConnectionType.QueuedConnection
             )
-        with contextlib.suppress(Exception):
-            old_riker.close()
+        self._retire_client(old_riker)
 
         old_picard = self.picard
         self.picard = create_picard(self.config)
@@ -447,16 +477,42 @@ class ApplicationController(QObject):
             self.picard,
             enabled=self.config.picard.enabled and self.picard is not None,
         )
-        if self._note_poll_worker is not None and self.picard is not None:
-            self._note_poll_worker._pending_client = self.picard
-            QMetaObject.invokeMethod(
-                self._note_poll_worker,
-                "apply_pending_client",
-                Qt.ConnectionType.BlockingQueuedConnection,
-            )
+        if self._note_poll_worker is not None:
+            if self.picard is not None:
+                self._note_poll_worker.offer_client(self.picard)
+                # start_polling statt poll_once: war PICARD zwischendurch aus,
+                # läuft der Timer sonst nicht wieder an.
+                QMetaObject.invokeMethod(
+                    self._note_poll_worker, "start_polling", Qt.ConnectionType.QueuedConnection
+                )
+            else:
+                # PICARD abgeschaltet: Poller anhalten statt mit totem Client weiter.
+                QMetaObject.invokeMethod(
+                    self._note_poll_worker, "stop_polling", Qt.ConnectionType.QueuedConnection
+                )
         if old_picard is not None:
+            self._retire_client(old_picard)
+
+    def _client_grace_ms(self) -> int:
+        """Wartezeit, bis ein abgelöster Client sicher von niemandem mehr benutzt wird."""
+        c = self.config
+        longest = max(
+            c.riker.connect_timeout_s + c.riker.read_timeout_s,
+            c.picard.connect_timeout_s + c.picard.read_timeout_s,
+        )
+        # Ein Poll macht mehrere Requests nacheinander (Station, Orders, Zettel …)
+        return int(max(30.0, 4 * longest + 5.0) * 1000)
+
+    def _retire_client(self, client: object) -> None:
+        self._retired_clients.append(client)
+
+        def _close() -> None:
+            with contextlib.suppress(ValueError):
+                self._retired_clients.remove(client)
             with contextlib.suppress(Exception):
-                old_picard.close()
+                client.close()  # type: ignore[attr-defined]
+
+        QTimer.singleShot(self._client_grace_ms(), self, _close)
 
     def _apply_poll_intervals(self) -> None:
         if self._poll_worker is not None:
@@ -771,6 +827,10 @@ class ApplicationController(QObject):
         self.settlement_service.shutdown()
         with contextlib.suppress(Exception):
             self.riker.close()
+        for client in self._retired_clients:
+            with contextlib.suppress(Exception):
+                client.close()  # type: ignore[attr-defined]
+        self._retired_clients.clear()
         if self.picard is not None:
             with contextlib.suppress(Exception):
                 self.picard.close()
