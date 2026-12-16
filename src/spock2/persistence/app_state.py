@@ -37,6 +37,7 @@ def apply_riker_epoch(conn: sqlite3.Connection, epoch: str) -> bool:
 
     RIKER vergibt nach einem Admin-Reset wieder IDs ab 1. Alte Ledger-Einträge
     würden neue Bestellungen sonst als „schon gedruckt“ ausblenden.
+    Abgeschlossene RIKER-Druckjobs der alten Epoche werden ebenfalls entfernt.
     Gibt ``True`` zurück, wenn ein Reset erkannt und das Ledger geleert wurde.
     """
     epoch = str(epoch).strip()
@@ -47,10 +48,22 @@ def apply_riker_epoch(conn: sqlite3.Connection, epoch: str) -> bool:
         return False
     reset = stored is not None
     if reset:
+        riker_types = (SourceType.RIKER_ORDER.value, SourceType.RIKER_SETTLEMENT.value)
         try:
             conn.execute(
                 "DELETE FROM source_ledger WHERE source_type IN (?, ?)",
-                (SourceType.RIKER_ORDER.value, SourceType.RIKER_SETTLEMENT.value),
+                riker_types,
+            )
+            # Abgeschlossene Jobs der alten Epoche tragen dieselben IDs wie neue
+            # Bestellungen und würden deren Ack-Prüfung verfälschen. Noch aktive
+            # Jobs bleiben stehen, damit nichts mitten im Druck verschwindet.
+            conn.execute(
+                """
+                DELETE FROM print_jobs
+                WHERE source_type IN (?, ?)
+                  AND status NOT IN ('pending', 'submitted', 'printing')
+                """,
+                riker_types,
             )
         except sqlite3.Error as exc:
             raise DbError("RIKER-Ledger leeren fehlgeschlagen", cause=exc) from exc

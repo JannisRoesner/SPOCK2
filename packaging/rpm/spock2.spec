@@ -7,7 +7,7 @@
 # Version mit pyproject.toml abstimmen.
 
 Name:           spock2
-Version:        0.1.12
+Version:        0.1.13
 Release:        1%{?dist}
 Summary:        SPOCK2 kitchen kiosk client (RIKER/PICARD + CUPS)
 License:        AGPL-3.0-or-later
@@ -88,6 +88,9 @@ install -D -m 0644 src/spock2/ui/resources/spock2_icon_256.png \
 %{_datadir}/icons/hicolor/256x256/apps/spock2.png
 
 %changelog
+* Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.13-1
+- Drop finished RIKER print jobs on RIKER reset; tolerate station-info errors
+
 * Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.12-1
 - Multi-station mode: served roles, shared fallback role, RIKER station
   print ack and per-station completion, catch-up after restart

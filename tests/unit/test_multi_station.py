@@ -383,6 +383,30 @@ def test_apply_riker_epoch_clears_riker_ledger(tmp_path: Path) -> None:
         assert app_state.apply_riker_epoch(conn, "a") is False  # erstes Mal
         assert app_state.apply_riker_epoch(conn, "a") is False
         assert printed_sources.was_auto_enqueued(conn, SourceType.RIKER_ORDER, "7")
+        conn.execute(
+            """
+            INSERT INTO print_jobs (source_type, source_id, target_role, profile_name,
+              payload_json, payload_hash, status, created_at, updated_at)
+            VALUES ('riker_order', '7', 'kitchen', 'tsp100', '{}', 'h1', 'completed', 'x', 'x'),
+                   ('riker_order', '8', 'kitchen', 'tsp100', '{}', 'h2', 'pending', 'x', 'x')
+            """
+        )
         assert app_state.apply_riker_epoch(conn, "b") is True
+        left = [r[0] for r in conn.execute("SELECT source_id FROM print_jobs")]
+        assert left == ["8"]  # aktiver Job bleibt, abgeschlossener ist weg
         assert not printed_sources.was_auto_enqueued(conn, SourceType.RIKER_ORDER, "7")
         assert printed_sources.was_auto_enqueued(conn, SourceType.PICARD_NOTE, "n1")
+
+
+def test_station_info_server_error_does_not_block_poll(qcore: QCoreApplication) -> None:
+    from spock2.api.errors import HttpStatusError
+    from spock2.workers.poll_worker import PollWorker
+
+    class _Flaky(_InfoClient):
+        def get_station_info(self) -> dict | None:
+            raise HttpStatusError("RIKER HTTP 500", status_code=500)
+
+    worker = PollWorker(_Flaky(None))  # type: ignore[arg-type]
+    worker._station_api_ok = True
+    worker._check_station_api()  # darf nicht werfen
+    assert worker._station_api_ok is True

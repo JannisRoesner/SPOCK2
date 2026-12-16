@@ -1,3 +1,11 @@
+spock2 (0.1.13-1) UNRELEASED; urgency=medium
+
+  * RIKER reset: also drop finished RIKER print jobs of the old epoch so
+    new orders with reused ids are acked correctly.
+  * A failing GET /api/station-info no longer aborts the order poll.
+
+ -- SPOCK2 Contributors <spock2@localhost>  Wed, 16 Dec 2026 11:10:00 +0100
+
 spock2 (0.1.12-1) UNRELEASED; urgency=medium
 
   * Multi-station mode (kitchen + counter on one RIKER): served roles,
