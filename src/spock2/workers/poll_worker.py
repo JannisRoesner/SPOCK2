@@ -8,7 +8,7 @@ from collections.abc import Callable
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from spock2.api.backoff import ExponentialBackoff
-from spock2.api.errors import SpockError
+from spock2.api.errors import HttpStatusError, SpockError
 from spock2.api.riker import RikerClient
 from spock2.domain.status import ApiStatus, ConnectionState
 
@@ -166,11 +166,18 @@ class PollWorker(QObject):
 
         Läuft vor dem Order-Abruf, damit ein geleertes Ledger schon gilt, wenn
         die neue Bestellliste ausgewertet wird. Netzwerkfehler gehen an den
-        normalen Poll-Fehlerpfad.
+        normalen Poll-Fehlerpfad; ein HTTP-Fehler von ``/api/station-info``
+        allein lässt den Order-Poll weiterlaufen.
         """
         if not getattr(self._client, "station", None):
             return
-        info = self._client.get_station_info()
+        try:
+            info = self._client.get_station_info()
+        except HttpStatusError as exc:
+            # Kurzer Serverfehler: Bestellungen trotzdem holen, Feed-Status
+            # aus der letzten Runde beibehalten
+            logger.warning("PollWorker: station-info failed (%s)", exc)
+            return
         if info is None:
             if self._station_api_ok is not False:
                 msg = (
