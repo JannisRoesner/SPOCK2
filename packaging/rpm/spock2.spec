@@ -7,7 +7,7 @@
 # Version mit pyproject.toml abstimmen.
 
 Name:           spock2
-Version:        0.1.15
+Version:        0.1.16
 Release:        1%{?dist}
 Summary:        SPOCK2 kitchen kiosk client (RIKER/PICARD + CUPS)
 License:        AGPL-3.0-or-later
@@ -85,6 +85,9 @@ install -D -m 0644 src/spock2/ui/resources/spock2_icon_256.png \
 %{_datadir}/icons/hicolor/256x256/apps/spock2.png
 
 %changelog
+* Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.16-1
+- Fit RIKER settlement slips to the printer line width (TSP100: 32 columns)
+
 * Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.15-1
 - Keep RIKER/PICARD polling alive after saving settings; save only touched values
 
