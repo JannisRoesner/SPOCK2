@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
@@ -48,6 +49,8 @@ class PollWorker(QObject):
     ) -> None:
         super().__init__(parent)
         self._client = client
+        self._pending_lock = threading.Lock()
+        self._pending_client: object | None = None
         # Höchste schon verarbeitete Order-ID (Ledger); Basis für den Nachhol-Feed
         self._feed_high_water = feed_high_water
         self._feed_enabled = feed_enabled
@@ -110,12 +113,23 @@ class PollWorker(QObject):
         if isinstance(client, RikerClient):
             self._client = client
 
-    @Slot()
-    def apply_pending_client(self) -> None:
-        """Übernimmt ``_pending_client`` (thread-sicher via BlockingQueuedConnection)."""
-        client = getattr(self, "_pending_client", None)
-        self._pending_client = None
-        self.set_client(client)
+    def offer_client(self, client: object) -> None:
+        """Hinterlegt einen neuen RIKER-Client; aus jedem Thread aufrufbar.
+
+        Der Worker übernimmt ihn vor seinem nächsten Abruf im eigenen Thread.
+        Kein blockierender Qt-Aufruf: hängt der Worker gerade in einem Request,
+        darf weder die UI stehen noch der alte Client vorzeitig zugehen.
+        """
+        with self._pending_lock:
+            self._pending_client = client
+
+    def _take_pending_client(self) -> None:
+        with self._pending_lock:
+            client = self._pending_client
+            self._pending_client = None
+        if client is not None:
+            self.set_client(client)
+            logger.info("event=api_client_swapped api=riker")
 
     @Slot()
     def poll_once(self) -> None:
@@ -123,6 +137,7 @@ class PollWorker(QObject):
         if self._in_flight:
             logger.debug("PollWorker: skip (in flight)")
             return
+        self._take_pending_client()
 
         self._in_flight = True
         self._status.mark_connecting()

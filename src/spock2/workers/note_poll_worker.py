@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
@@ -39,6 +40,8 @@ class NotePollWorker(QObject):
     ) -> None:
         super().__init__(parent)
         self._client = client
+        self._pending_lock = threading.Lock()
+        self._pending_client: object | None = None
         self._interval_s = float(interval_s)
         self._include_closed = include_closed
         self._backoff = backoff or ExponentialBackoff(
@@ -97,19 +100,31 @@ class NotePollWorker(QObject):
         if isinstance(client, PicardClient):
             self._client = client
 
-    @Slot()
-    def apply_pending_client(self) -> None:
-        """Übernimmt ``_pending_client`` (thread-sicher via BlockingQueuedConnection)."""
-        client = getattr(self, "_pending_client", None)
-        self._pending_client = None
-        self.set_client(client)
+    def offer_client(self, client: object) -> None:
+        """Hinterlegt einen neuen PICARD-Client; aus jedem Thread aufrufbar.
+
+        Der Worker übernimmt ihn vor seinem nächsten Abruf im eigenen Thread.
+        Kein blockierender Qt-Aufruf: hängt der Worker gerade in einem Request,
+        darf weder die UI stehen noch der alte Client vorzeitig zugehen.
+        """
+        with self._pending_lock:
+            self._pending_client = client
+
+    def _take_pending_client(self) -> None:
+        with self._pending_lock:
+            client = self._pending_client
+            self._pending_client = None
+        if client is not None:
+            self.set_client(client)
+            logger.info("event=api_client_swapped api=picard")
 
     @Slot()
     def poll_once(self) -> None:
-        if not self._client.enabled:
-            return
         if self._in_flight:
             logger.debug("NotePollWorker: skip (in flight)")
+            return
+        self._take_pending_client()
+        if not self._client.enabled:
             return
 
         self._in_flight = True

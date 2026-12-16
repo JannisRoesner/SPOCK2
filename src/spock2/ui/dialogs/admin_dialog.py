@@ -278,6 +278,7 @@ class AdminDialog(QDialog):
         self._riker_interval.setDecimals(1)
         self._riker_interval.setSuffix(" s")
         self._riker_interval.setValue(self._working.polling.riker_interval_s)
+        self._riker_interval.setProperty("initialValue", self._riker_interval.value())
         form.addRow("Polling-Intervall RIKER", self._riker_interval)
 
         self._picard_interval = QDoubleSpinBox()
@@ -286,6 +287,7 @@ class AdminDialog(QDialog):
         self._picard_interval.setDecimals(1)
         self._picard_interval.setSuffix(" s")
         self._picard_interval.setValue(self._working.polling.picard_interval_s)
+        self._picard_interval.setProperty("initialValue", self._picard_interval.value())
         form.addRow("Polling-Intervall PICARD", self._picard_interval)
         form.addRow(
             _hint(
@@ -410,6 +412,8 @@ class AdminDialog(QDialog):
                 "profile": profile,
                 "key": self._key_for_printer(printer) if printer else role,
                 "initial_queue": current_queue,
+                "initial_profile": profile.currentText(),
+                "configured": printer is not None,
             }
 
         layout.addWidget(
@@ -512,6 +516,7 @@ class AdminDialog(QDialog):
         self._ui_scale.setDecimals(2)
         self._ui_scale.setSuffix(" ×")
         self._ui_scale.setValue(self._working.ui.ui_scale)
+        self._ui_scale.setProperty("initialValue", self._ui_scale.value())
         form.addRow("UI-Skalierung", self._ui_scale)
 
         self._scale_with_window = QCheckBox("Mit Fenstergröße skalieren")
@@ -523,6 +528,7 @@ class AdminDialog(QDialog):
         self._touch_target.setDecimals(0)
         self._touch_target.setSuffix(" px")
         self._touch_target.setValue(self._working.ui.min_touch_target_px)
+        self._touch_target.setProperty("initialValue", self._touch_target.value())
         form.addRow("Min. Touch-Höhe", self._touch_target)
 
         self._fullscreen = QCheckBox("Vollbild beim Start")
@@ -571,8 +577,15 @@ class AdminDialog(QDialog):
         cfg.picard.base_url = picard_url or cfg.picard.base_url
         cfg.tls.ssl_verify = self._ssl_verify.isChecked()
         cfg.tls.ca_bundle = self._ca_bundle.text().strip()
-        cfg.polling.riker_interval_s = float(self._riker_interval.value())
-        cfg.polling.picard_interval_s = float(self._picard_interval.value())
+        # Spinboxen runden/klammern (Dezimalstellen, Min/Max): nur übernehmen,
+        # was im Dialog wirklich verändert wurde – sonst überschreibt Speichern
+        # Werte, die niemand angefasst hat.
+        cfg.polling.riker_interval_s = self._spin_value(
+            self._riker_interval, cfg.polling.riker_interval_s
+        )
+        cfg.polling.picard_interval_s = self._spin_value(
+            self._picard_interval, cfg.polling.picard_interval_s
+        )
         cfg.polling.interval_s = cfg.polling.riker_interval_s
         cfg.print.auto_print_new_orders = self._auto_orders.isChecked()
         cfg.print.auto_print_new_notes = self._auto_notes.isChecked()
@@ -584,6 +597,11 @@ class AdminDialog(QDialog):
 
         new_printers: dict[str, PrinterConfig] = {}
         for role, widgets in self._printer_widgets.items():
+            if not widgets["configured"] and not self._printer_widgets_touched(widgets):
+                # Rolle stand nicht in der Config und wurde nicht angefasst: nicht
+                # stillschweigend einen aktiven Drucker mit Platzhalter-Queue anlegen
+                # (z. B. Theke/Klein auf einer reinen Küchen-Station).
+                continue
             key = str(widgets["key"])
             queue_combo = widgets["queue"]
             profile_combo = widgets["profile"]
@@ -599,20 +617,43 @@ class AdminDialog(QDialog):
                 profile=profile,
                 enabled=enabled_box.isChecked(),
             )
-        # Behalte ggf. weitere Drucker-Einträge mit anderen Rollen nicht — V1 nur 3 Rollen.
         cfg.printers = new_printers
 
         theme = self._theme.currentData()
         if theme in ("light", "dark"):
             cfg.ui.theme = theme  # type: ignore[assignment]
-        cfg.ui.ui_scale = float(self._ui_scale.value())
+        cfg.ui.ui_scale = self._spin_value(self._ui_scale, cfg.ui.ui_scale)
         cfg.ui.scale_with_window = self._scale_with_window.isChecked()
-        cfg.ui.min_touch_target_px = int(self._touch_target.value())
+        cfg.ui.min_touch_target_px = int(
+            self._spin_value(self._touch_target, cfg.ui.min_touch_target_px)
+        )
         cfg.ui.fullscreen = self._fullscreen.isChecked()
         cfg.ui.confirm_complete = self._confirm_complete.isChecked()
 
         self._working = cfg
         return cfg
+
+    @staticmethod
+    def _spin_value(spin: QDoubleSpinBox, current: float) -> float:
+        """Spinbox-Wert, oder ``current``, solange die Anzeige unverändert ist."""
+        initial = spin.property("initialValue")
+        if initial is not None and spin.value() == float(initial):
+            return current
+        return float(spin.value())
+
+    @staticmethod
+    def _printer_widgets_touched(widgets: dict[str, object]) -> bool:
+        queue_combo = widgets["queue"]
+        profile_combo = widgets["profile"]
+        enabled_box = widgets["enabled"]
+        assert isinstance(queue_combo, QComboBox)
+        assert isinstance(profile_combo, QComboBox)
+        assert isinstance(enabled_box, QCheckBox)
+        return (
+            queue_combo.currentText().strip() != widgets["initial_queue"]
+            or profile_combo.currentText() != widgets["initial_profile"]
+            or not enabled_box.isChecked()
+        )
 
     def _apply_collected(
         self, *, close_on_success: bool, show_message: bool = True
