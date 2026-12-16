@@ -32,8 +32,19 @@ class CompleteWorker(QObject):
     @Slot(int)
     def complete(self, order_id: int) -> None:
         """Markiert eine Bestellung auf dem Server als erledigt."""
+        self._complete(order_id, auto=False)
+
+    @Slot(int)
+    def complete_auto(self, order_id: int) -> None:
+        """Auto-Erledigt nach Druck (Stations-API: Druck zählt als erledigt)."""
+        self._complete(order_id, auto=True)
+
+    def _complete(self, order_id: int, *, auto: bool) -> None:
         try:
-            self._riker.complete_order(order_id)
+            if auto:
+                self._riker.complete_order(order_id, auto=True)
+            else:
+                self._riker.complete_order(order_id)
         except Exception as exc:  # noqa: BLE001 – an UI weiterreichen
             logger.warning("event=complete_failed order_id=%s err=%s", order_id, exc)
             self.finished.emit(order_id, False, exc)
@@ -61,6 +72,7 @@ class OrderService(QObject):
     complete_finished = Signal(int, bool, object)  # order_id, ok, error
     new_orders_detected = Signal(object)  # list[Order]
     _request_complete = Signal(int)
+    _request_auto_complete = Signal(int)
     _request_printed_ack = Signal(int, bool)
 
     def __init__(
@@ -87,6 +99,7 @@ class OrderService(QObject):
         self._complete_worker = CompleteWorker(riker_client)
         self._complete_worker.moveToThread(self._complete_thread)
         self._request_complete.connect(self._complete_worker.complete)
+        self._request_auto_complete.connect(self._complete_worker.complete_auto)
         self._complete_worker.finished.connect(self._on_complete_finished)
         self._request_printed_ack.connect(self._complete_worker.mark_printed)
         self._complete_worker.printed_acked.connect(self._on_printed_acked)
@@ -199,18 +212,26 @@ class OrderService(QObject):
         self.orders_changed.emit(self.orders)
         logger.warning("event=poll_error kind=%s msg=%s", kind, message)
 
-    def complete_order(self, order_id: int) -> bool:
-        """Startet asynchrones Complete. False wenn bereits in flight / unbekannt."""
+    def complete_order(self, order_id: int, *, auto: bool = False) -> bool:
+        """Startet asynchrones Complete. False wenn bereits in flight / unbekannt.
+
+        ``auto=True`` (Auto-Erledigt nach Druck) geht auch an RIKER, wenn die
+        Bestellung nicht mehr in der lokalen Liste steht – z. B. weil sie über
+        den Nachhol-Feed gedruckt wurde.
+        """
         if order_id in self._completing_ids:
             logger.info("event=complete_skip_inflight order_id=%s", order_id)
             return False
-        if not any(o.id == order_id for o in self._orders):
+        if not auto and not any(o.id == order_id for o in self._orders):
             logger.warning("event=complete_unknown_id order_id=%s", order_id)
             return False
 
         self._completing_ids.add(order_id)
         self.orders_changed.emit(self.orders)
-        self._request_complete.emit(order_id)
+        if auto:
+            self._request_auto_complete.emit(order_id)
+        else:
+            self._request_complete.emit(order_id)
         return True
 
     def ack_printed(self, order_id: int, *, skipped: bool = False) -> bool:

@@ -4,6 +4,9 @@ spock2 (0.1.16-1) UNRELEASED; urgency=medium
     42 columns, the TSP100 prints 32 (GDI/PDF), so amounts on the right
     were cut off. Rules are shortened, centered lines re-centered and
     "label ... value" rows re-padded so the value stays on the right.
+  * Multi-station auto-complete: with riker.station_ack, auto-complete
+    after print sends an order-level "auto" flag, so RIKER closes the
+    order once every active station has printed or skipped it.
 
  -- SPOCK2 Contributors <spock2@localhost>  Wed, 16 Dec 2026 14:15:00 +0100
 

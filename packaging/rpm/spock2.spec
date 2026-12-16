@@ -87,6 +87,7 @@ install -D -m 0644 src/spock2/ui/resources/spock2_icon_256.png \
 %changelog
 * Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.16-1
 - Fit RIKER settlement slips to the printer line width (TSP100: 32 columns)
+- Multi-station auto-complete via RIKER station API (auto flag)
 
 * Wed Dec 16 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.15-1
 - Keep RIKER/PICARD polling alive after saving settings; save only touched values

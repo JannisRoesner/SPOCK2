@@ -600,8 +600,14 @@ class ApplicationController(QObject):
             if not isinstance(order, Order):
                 continue
             kind = self._order_ack_kind(order.id)
-            if kind is not None:
-                self.order_service.ack_printed(order.id, skipped=kind == ACK_SKIPPED)
+            if kind is None:
+                continue
+            self.order_service.ack_printed(order.id, skipped=kind == ACK_SKIPPED)
+            if kind == ACK_SKIPPED and self.config.print.auto_complete_after_print:
+                # Nichts zu drucken, aber Auto-Erledigt ist hier an: RIKER soll
+                # die Bestellung schließen, sobald die anderen Stationen gedruckt
+                # haben – auch wenn dort Auto-Erledigt aus ist.
+                self._auto_complete(order.id, station_mode=True)
 
     def _order_ack_kind(self, order_id: int) -> str | None:
         try:
@@ -738,9 +744,24 @@ class ApplicationController(QObject):
             return
         if self.order_service.is_completing(order_id):
             return
+        station_mode = bool(self.config.riker_station())
+        if station_mode and self._order_ack_kind(order_id) != ACK_PRINTED:
+            # Erst wenn alle Jobs dieser Station für die Bestellung gedruckt sind
+            return
+        self._auto_complete(order_id, station_mode=station_mode)
+
+    def _auto_complete(self, order_id: int, *, station_mode: bool) -> None:
+        if order_id in self._auto_complete_inflight:
+            return
+        if self.order_service.is_completing(order_id):
+            return
         self._auto_complete_inflight.add(order_id)
-        logger.info("event=auto_complete_after_print order_id=%s", order_id)
-        started = self.order_service.complete_order(order_id)
+        logger.info(
+            "event=auto_complete_after_print order_id=%s station_mode=%s",
+            order_id,
+            station_mode,
+        )
+        started = self.order_service.complete_order(order_id, auto=station_mode)
         if not started:
             self._auto_complete_inflight.discard(order_id)
 
@@ -903,6 +924,16 @@ def main(argv: list[str] | None = None) -> int:
         config.routing.station_role,
         config.ui.fullscreen,
     )
+    if (
+        config.routing.served_roles
+        and config.print.auto_complete_after_print
+        and not config.riker.station_ack
+    ):
+        logger.warning(
+            "event=auto_complete_without_station_ack "
+            "msg=Mehrstationsbetrieb ohne riker.station_ack: Auto-Erledigt schließt "
+            "die Bestellung für alle Stationen, andere Stationen können Bons verpassen"
+        )
     logger.info(
         "event=tls_config ssl_verify=%s ca_bundle=%s",
         config.tls.ssl_verify,
