@@ -234,3 +234,23 @@ def test_dialog_save_only_changes_touched_values(qapp: QApplication, tmp_path: P
     # Küchen-Station bekommt keine Theke-/Klein-Drucker untergeschoben.
     assert set(collected.printers) == {"kitchen"}
     assert api_client_settings(collected) == api_client_settings(cfg)
+
+
+def test_picard_off_and_on_again_resumes_notes(
+    qapp: QApplication, server: _FakeServer, controller: ApplicationController
+) -> None:
+    assert _wait_until(qapp, lambda: server.count("/api/sitzung/") >= 1)
+    off = controller.config.model_copy(deep=True)
+    off.picard.enabled = False
+    controller.apply_settings(off)
+    qapp.processEvents()
+    time.sleep(0.5)
+    qapp.processEvents()
+
+    on = controller.config.model_copy(deep=True)
+    on.picard.enabled = True
+    controller.apply_settings(on)
+    before = server.count("/api/sitzung/")
+    assert _wait_until(qapp, lambda: server.count("/api/sitzung/") >= before + 3), (
+        "PICARD-Zettel werden nach erneutem Einschalten nicht mehr abgerufen"
+    )

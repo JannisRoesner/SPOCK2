@@ -480,8 +480,10 @@ class ApplicationController(QObject):
         if self._note_poll_worker is not None:
             if self.picard is not None:
                 self._note_poll_worker.offer_client(self.picard)
+                # start_polling statt poll_once: war PICARD zwischendurch aus,
+                # läuft der Timer sonst nicht wieder an.
                 QMetaObject.invokeMethod(
-                    self._note_poll_worker, "poll_once", Qt.ConnectionType.QueuedConnection
+                    self._note_poll_worker, "start_polling", Qt.ConnectionType.QueuedConnection
                 )
             else:
                 # PICARD abgeschaltet: Poller anhalten statt mit totem Client weiter.
