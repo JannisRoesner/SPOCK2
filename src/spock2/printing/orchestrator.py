@@ -23,6 +23,7 @@ from spock2.printing.routing import (
     resolve_role_for_note,
     resolve_role_for_settlement,
     resolve_roles_for_order,
+    serves_settlements,
 )
 from spock2.printing.transport import PrintTransport
 
@@ -218,7 +219,19 @@ class PrintOrchestrator:
     def enqueue_settlement(
         self, slip: SettlementSlip, *, reprint: bool = False
     ) -> list[int]:
-        """Enqueued einen Abrechnungszettel (Theke, sonst belegter Fallback-Drucker)."""
+        """Enqueued einen Abrechnungszettel (Theke, sonst belegter Fallback-Drucker).
+
+        Im Mehrstationsbetrieb (``routing.served_roles``) druckt nur die Station,
+        die ``counter`` bedient. Andere Stationen legen keinen Job an und
+        bestätigen den Zettel daher auch nicht auf RIKER.
+        """
+        if not serves_settlements(self.config.routing):
+            logger.info(
+                "event=settlement_skip_not_served slip_id=%s served_roles=%s",
+                slip.id,
+                self.config.routing.served_roles,
+            )
+            return []
         role = resolve_role_for_settlement(self.config)
         payload = settlement_payload(slip, role)
         phash = payload_hash(payload)

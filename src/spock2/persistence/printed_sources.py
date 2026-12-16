@@ -130,3 +130,27 @@ def list_recent(
         }
         for r in rows
     ]
+
+
+def max_numeric_source_id(
+    conn: sqlite3.Connection,
+    source_type: SourceType,
+) -> int | None:
+    """Höchste numerische ``source_id`` im Ledger (z. B. letzte RIKER-Order-ID).
+
+    ``None``, wenn noch nichts für diesen Typ erfasst ist.
+    """
+    try:
+        row = conn.execute(
+            """
+            SELECT MAX(CAST(source_id AS INTEGER)) FROM source_ledger
+            WHERE source_type = ? AND source_id GLOB '[0-9]*'
+              AND source_id NOT GLOB '*[^0-9]*'
+            """,
+            (source_type.value,),
+        ).fetchone()
+    except sqlite3.Error as exc:
+        raise DbError("source_ledger max lookup fehlgeschlagen", cause=exc) from exc
+    if row is None or row[0] is None:
+        return None
+    return int(row[0])

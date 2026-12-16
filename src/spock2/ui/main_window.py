@@ -477,9 +477,14 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Nachdruck", "Druck ist nicht verfügbar.")
             return
         try:
-            self._orchestrator.enqueue_order(order, reprint=True)
+            job_ids = self._orchestrator.enqueue_order(order, reprint=True)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Nachdruck fehlgeschlagen", str(exc))
+            return
+        if not job_ids:
+            self.show_hint(
+                f"#{order_id} enthält nichts für diese Station – kein Nachdruck."
+            )
             return
         logger.info("event=reprint_enqueued order_id=%s", order_id)
         self.show_hint(f"Nachdruck für #{order_id} eingereiht.")

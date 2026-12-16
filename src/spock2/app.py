@@ -38,13 +38,14 @@ from spock2.domain.print_job import PrintJob, PrintJobStatus, SourceType, utc_no
 from spock2.domain.settlements import SettlementSlip
 from spock2.domain.status import ApiStatus, ConnectionState
 from spock2.logging_setup import setup_logging
-from spock2.persistence import print_jobs
+from spock2.persistence import print_jobs, printed_sources
 from spock2.persistence.db import connection as db_connection
 from spock2.persistence.db import migrate
 from spock2.printing.cups_transport import CupsTransport, cups_available
 from spock2.printing.file_transport import FileTransport
 from spock2.printing.orchestrator import PrintOrchestrator
 from spock2.printing.renderer import ReceiptRenderer
+from spock2.printing.station_ack import order_ready_to_ack
 from spock2.printing.transport import PrintTransport
 from spock2.printing.winspool_transport import WinSpoolTransport, winspool_available
 from spock2.services.connection_monitor import ConnectionMonitor
@@ -113,6 +114,7 @@ def create_riker(config: AppConfig) -> RikerClient:
         connect_timeout=config.riker.connect_timeout_s,
         read_timeout=config.riker.read_timeout_s,
         ca_bundle=ca,
+        station=config.riker_station(),
     )
 
 
@@ -172,6 +174,7 @@ class ApplicationController(QObject):
         self.order_service = OrderService(
             self.riker,
             on_new_orders=self._on_new_orders,
+            catch_up_after_id=self._order_catch_up_high_water,
             parent=self,
         )
         self.note_service = NoteService(
@@ -233,8 +236,10 @@ class ApplicationController(QObject):
             self.riker,
             interval_s=cfg.polling.riker_interval_s,
             backoff=backoff,
+            feed_high_water=self._station_feed_high_water,
         )
         self._poll_worker.moveToThread(poll_thread)
+        self._poll_worker.unprinted_fetched.connect(self._on_unprinted_orders)
         self._poll_worker.orders_fetched.connect(self.order_service.apply_poll_result)
         self._poll_worker.settlements_fetched.connect(
             self.settlement_service.apply_poll_result
@@ -487,6 +492,60 @@ class ApplicationController(QObject):
         if isinstance(status, ApiStatus):
             self.monitor.set_picard_status(status)
 
+    def _order_catch_up_high_water(self) -> int | None:
+        """Höchste bereits verarbeitete RIKER-Order-ID für den Nachdruck nach Neustart."""
+        if not self.config.print.catch_up_after_restart:
+            return None
+        with db_connection(self.db_path) as conn:
+            return printed_sources.max_numeric_source_id(
+                conn, SourceType.RIKER_ORDER
+            )
+
+    def _station_feed_high_water(self) -> int | None:
+        """Ledger-Maximum als Untergrenze des Stations-Feeds (läuft im Poll-Thread)."""
+        with db_connection(self.db_path) as conn:
+            return printed_sources.max_numeric_source_id(
+                conn, SourceType.RIKER_ORDER
+            )
+
+    @Slot(object)
+    def _on_unprinted_orders(self, orders: object) -> None:
+        """Stations-Feed: verpasste Bestellungen drucken, fertige bestätigen."""
+        if not isinstance(orders, list) or not orders:
+            return
+        if not self.config.print.auto_print_new_orders:
+            return
+        enqueued = False
+        for order in orders:
+            if not isinstance(order, Order):
+                continue
+            try:
+                ids = self.orchestrator.enqueue_order(order, reprint=False)
+            except Exception:  # noqa: BLE001
+                logger.exception("event=station_feed_enqueue_failed order_id=%s", order.id)
+                continue
+            if ids:
+                enqueued = True
+                logger.info(
+                    "event=station_feed_print order_id=%s jobs=%s", order.id, ids
+                )
+        if enqueued:
+            self._kick_print_drain()
+            self._refresh_pending_count()
+        for order in orders:
+            if isinstance(order, Order) and self._order_ready_to_ack(order.id):
+                self.order_service.ack_printed(order.id)
+
+    def _order_ready_to_ack(self, order_id: int) -> bool:
+        try:
+            with db_connection(self.db_path) as conn:
+                return order_ready_to_ack(conn, order_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "event=order_ack_lookup_failed order_id=%s err=%s", order_id, exc
+            )
+            return False
+
     def _on_new_orders(self, orders: list[Order]) -> None:
         if not self.config.print.auto_print_new_orders:
             return
@@ -583,6 +642,18 @@ class ApplicationController(QObject):
             logger.info("event=settlement_ack_after_print slip_id=%s", slip_id)
             self.settlement_service.complete_slip(slip_id)
             return
+        if (
+            self.config.riker_station()
+            and job.source_type == SourceType.RIKER_ORDER
+            and job.status == PrintJobStatus.COMPLETED
+        ):
+            try:
+                printed_id = int(job.source_id)
+            except ValueError:
+                printed_id = None
+            if printed_id is not None and self._order_ready_to_ack(printed_id):
+                logger.info("event=order_ack_after_print order_id=%s", printed_id)
+                self.order_service.ack_printed(printed_id)
         if not self.config.print.auto_complete_after_print:
             return
         if job.source_type != SourceType.RIKER_ORDER:
