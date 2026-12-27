@@ -9,7 +9,7 @@ import httpx
 import pytest
 from pytest_httpx import HTTPXMock
 
-from spock2.api.errors import HttpStatusError, TimeoutError, ValidationError
+from spock2.api.errors import AuthError, HttpStatusError, TimeoutError, ValidationError
 from spock2.api.riker import RikerClient
 from spock2.domain.orders import Order
 from spock2.domain.settlements import SettlementSlip
@@ -116,8 +116,34 @@ def test_test_connection(httpx_mock: HTTPXMock) -> None:
         method="GET",
         json={"categories": []},
     )
+    # ältere RIKER ohne Stations-API
+    httpx_mock.add_response(url=f"{BASE_URL}/api/station-info", status_code=404)
     with RikerClient(BASE_URL) as client:
         assert client.test_connection() is True
+
+
+def test_api_token_sent_as_bearer(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(url=f"{BASE_URL}/api/orders?status=open", json=[])
+    with RikerClient(BASE_URL, api_token=" geheim\n") as client:
+        client.get_open_orders()
+    assert httpx_mock.get_requests()[0].headers["Authorization"] == "Bearer geheim"
+
+
+def test_no_authorization_header_without_token(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(url=f"{BASE_URL}/api/orders?status=open", json=[])
+    with RikerClient(BASE_URL) as client:
+        client.get_open_orders()
+    assert "Authorization" not in httpx_mock.get_requests()[0].headers
+
+
+def test_connection_test_reports_rejected_token(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(url=f"{BASE_URL}/api/menu", json=[])
+    httpx_mock.add_response(url=f"{BASE_URL}/api/station-info", status_code=401)
+    with (
+        RikerClient(BASE_URL, api_token="falsch") as client,
+        pytest.raises(AuthError, match="API-Token"),
+    ):
+        client.test_connection()
 
 
 def test_get_open_settlements_success(httpx_mock: HTTPXMock) -> None:

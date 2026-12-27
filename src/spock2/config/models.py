@@ -19,6 +19,9 @@ UiTheme = Literal["light", "dark"]
 
 class RikerConfig(BaseModel):
     base_url: str = "http://127.0.0.1:3000"
+    # Zugang zur RIKER-API (RIKER → Admin → Zugänge). Leer = ohne Anmeldung,
+    # nur für ältere RIKER-Versionen.
+    api_token: str = Field(default="", repr=False)
     connect_timeout_s: float = 3.0
     read_timeout_s: float = 10.0
     complete_retries: int = Field(default=2, ge=0)

@@ -43,7 +43,7 @@ class TlsError(SpockError):
 
 
 class AuthError(SpockError):
-    """Authentifizierung fehlgeschlagen (für spätere API-Auth)."""
+    """Zugriff abgelehnt, z. B. fehlendes oder falsches RIKER-API-Token."""
 
 
 class DbError(SpockError):

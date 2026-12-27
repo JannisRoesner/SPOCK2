@@ -133,3 +133,16 @@ def test_admin_keeps_unknown_queue_in_combo(qapp: QApplication) -> None:
     assert "legacy-name" in items
     assert "A" in items
     dlg.close()
+
+
+def test_admin_collects_riker_token(qapp: QApplication) -> None:
+    cfg = AppConfig()
+    cfg.riker.api_token = "alt"
+    dlg = AdminDialog(cfg, list_queues=lambda _m: [])
+
+    assert dlg._riker_token.text() == "alt"
+    dlg._riker_token.setText(" riker_neu ")
+    collected = dlg._collect()
+    assert collected is not None
+    assert collected.riker.api_token == "riker_neu"
+    dlg.close()

@@ -10,6 +10,7 @@ import httpx
 from pydantic import ValidationError as PydanticValidationError
 
 from spock2.api.errors import (
+    AuthError,
     HttpStatusError,
     NetworkError,
     SpockError,
@@ -45,6 +46,13 @@ def _map_httpx_error(exc: Exception) -> SpockError:
         return TimeoutError(f"RIKER request timed out: {exc}", cause=exc)
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code if exc.response is not None else None
+        if status == 401:
+            return AuthError(
+                "RIKER lehnt den Zugriff ab (401): API-Token fehlt oder ist ungültig. "
+                "Token im RIKER-Admin-Bereich erzeugen und unter "
+                "Einstellungen → APIs eintragen.",
+                cause=exc,
+            )
         return HttpStatusError(
             f"RIKER HTTP {status}: {exc}",
             status_code=status,
@@ -69,6 +77,7 @@ class RikerClient:
         read_timeout: float = 10.0,
         ca_bundle: str | None = None,
         station: str | None = None,
+        api_token: str | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -86,15 +95,19 @@ class RikerClient:
             write=read_timeout,
             pool=connect_timeout,
         )
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        token = (api_token or "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=self.base_url,
             timeout=timeout,
             verify=verify,
-            headers={
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
 
     def close(self) -> None:
@@ -324,10 +337,12 @@ class RikerClient:
 
     def test_connection(self) -> bool:
         """
-        Probe RIKER via ``GET /api/menu``.
+        Probe RIKER via ``GET /api/menu``, then the API token via
+        ``GET /api/station-info`` (the menu is public).
 
         Returns ``True`` on success; may raise typed network/HTTP/TLS errors.
         """
         self._request("GET", "/api/menu")
+        self.get_station_info()
         logger.info("RIKER connection test successful")
         return True

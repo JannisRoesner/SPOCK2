@@ -1,3 +1,14 @@
+spock2 (0.1.17-1) UNRELEASED; urgency=medium
+
+  * RIKER API token: newer RIKER versions require a login for the order
+    API. The token from RIKER (Admin -> Zugaenge) goes into
+    riker.api_token or the APIs tab of the settings and is sent as a
+    Bearer header. Older RIKER versions ignore it.
+  * The connection test also checks the token, and a rejected token is
+    reported as such instead of a bare HTTP 401.
+
+ -- SPOCK2 Contributors <spock2@localhost>  Sun, 27 Dec 2026 23:55:00 +0100
+
 spock2 (0.1.16-1) UNRELEASED; urgency=medium
 
   * RIKER settlement slips fit the printable width again. RIKER sends

@@ -88,7 +88,7 @@ Ausgabe typischerweise unter `dist/spock2/`.
 
 | Bereich | Inhalt |
 |--------|--------|
-| `[riker]` / `[picard]` | Basis-URLs, Timeouts, PICARD `enabled` |
+| `[riker]` / `[picard]` | Basis-URLs, RIKER-`api_token`, Timeouts, PICARD `enabled` |
 | `[tls]` | `ssl_verify`, `ca_bundle` (siehe unten) |
 | `[polling]` / `[backoff]` | Poll-Intervall, Exponential Backoff |
 | `[printers.*]` | Rolle → `queue` + Profil |
@@ -97,6 +97,15 @@ Ausgabe typischerweise unter `dist/spock2/`.
 | `[ui]` | Vollbild / Kiosk / Theme |
 | `[logging]` / `[db]` | Log-Level, DB-Pfad |
 | `[diagnostics]` | Diagnose-Flags |
+
+### Zugang zu RIKER
+
+Neuere RIKER-Versionen geben Bestellungen nur mit API-Token heraus. In RIKER
+unter **Admin → Zugänge** ein Token erzeugen und in SPOCK2 unter
+**Einstellungen → APIs → RIKER API-Token** eintragen (oder als `riker.api_token`
+in der Config). Alle Stationen nutzen dasselbe Token. „Verbindung testen“ prüft
+es mit. Ältere RIKER-Versionen ignorieren das Token, SPOCK2 lässt sich also
+zuerst aktualisieren. Das Token steht im Klartext in der Config-Datei.
 
 ### Zwei Stationen an einem RIKER (Küche + Theke)
 
