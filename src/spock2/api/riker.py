@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import logging
 import ssl
+import threading
+import time
 from typing import Any
 
 import httpx
 from pydantic import ValidationError as PydanticValidationError
 
 from spock2.api.errors import (
+    AuthError,
     HttpStatusError,
     NetworkError,
     SpockError,
@@ -69,6 +72,7 @@ class RikerClient:
         read_timeout: float = 10.0,
         ca_bundle: str | None = None,
         station: str | None = None,
+        pin: str | None = None,
         client: httpx.Client | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -86,6 +90,13 @@ class RikerClient:
             write=read_timeout,
             pool=connect_timeout,
         )
+        self._pin = (pin or "").strip()
+        # Anmeldung bei RIKER: Das Sitzungs-Cookie merkt sich der httpx-Client.
+        # Poll-Worker und UI teilen sich den Client, deshalb der Lock.
+        self._login_lock = threading.Lock()
+        self._login_count = 0
+        self._pin_rejected = False
+        self._login_blocked_until = 0.0
         self._owns_client = client is None
         self._client = client or httpx.Client(
             base_url=self.base_url,
@@ -109,7 +120,15 @@ class RikerClient:
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
+            logins_before = self._login_count
             response = self._client.request(method, path, **kwargs)
+            if response.status_code == 401:
+                # Noch nicht angemeldet, Sitzung abgelaufen oder PIN geändert.
+                # Ältere RIKER ohne Anmeldung antworten nie mit 401.
+                self._login(logins_before)
+                response = self._client.request(method, path, **kwargs)
+                if response.status_code == 401:
+                    raise AuthError("RIKER lehnt den Zugriff trotz gültiger PIN ab (401)")
             response.raise_for_status()
             return response
         except SpockError:
@@ -118,6 +137,47 @@ class RikerClient:
             raise _map_httpx_error(exc) from exc
         except httpx.RequestError as exc:
             raise _map_httpx_error(exc) from exc
+
+    def _login(self, logins_before: int) -> None:
+        """Meldet sich mit der PIN an (``POST /api/auth/login``).
+
+        Eine abgelehnte PIN wird nicht erneut gesendet: RIKER sperrt nach
+        mehreren Fehlversuchen die Adresse, und damit womöglich auch die
+        Bediengeräte im selben Netz. Nach dem Ändern der PIN in den
+        Einstellungen entsteht ohnehin ein neuer Client.
+        """
+        with self._login_lock:
+            if self._login_count != logins_before:
+                return  # ein anderer Thread hat sich inzwischen angemeldet
+            if not self._pin:
+                raise AuthError(
+                    "RIKER verlangt eine PIN. Bitte unter Einstellungen → APIs eintragen."
+                )
+            if self._pin_rejected:
+                raise AuthError(
+                    "RIKER lehnt die PIN ab. Bitte unter Einstellungen → APIs prüfen."
+                )
+            if time.monotonic() < self._login_blocked_until:
+                raise AuthError("RIKER sperrt Anmeldungen gerade (zu viele Versuche).")
+
+            response = self._client.request(
+                "POST", "/api/auth/login", json={"pin": self._pin}
+            )
+            if response.status_code == 429:
+                try:
+                    wait_s = float(response.headers.get("Retry-After", "60"))
+                except ValueError:
+                    wait_s = 60.0
+                self._login_blocked_until = time.monotonic() + wait_s
+                raise AuthError("RIKER sperrt Anmeldungen gerade (zu viele Versuche).")
+            if response.status_code in {400, 401}:
+                self._pin_rejected = True
+                raise AuthError(
+                    "RIKER lehnt die PIN ab. Bitte unter Einstellungen → APIs prüfen."
+                )
+            response.raise_for_status()
+            self._login_count += 1
+            logger.info("event=riker_login ok")
 
     def get_open_orders(self) -> list[Order]:
         """
@@ -324,10 +384,12 @@ class RikerClient:
 
     def test_connection(self) -> bool:
         """
-        Probe RIKER via ``GET /api/menu``.
+        Probe RIKER via ``GET /api/menu``, then the PIN via
+        ``GET /api/station-info`` (the menu is public).
 
         Returns ``True`` on success; may raise typed network/HTTP/TLS errors.
         """
         self._request("GET", "/api/menu")
+        self.get_station_info()
         logger.info("RIKER connection test successful")
         return True

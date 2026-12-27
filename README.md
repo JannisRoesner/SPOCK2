@@ -88,7 +88,7 @@ Ausgabe typischerweise unter `dist/spock2/`.
 
 | Bereich | Inhalt |
 |--------|--------|
-| `[riker]` / `[picard]` | Basis-URLs, Timeouts, PICARD `enabled` |
+| `[riker]` / `[picard]` | Basis-URLs, RIKER-`pin`, Timeouts, PICARD `enabled` |
 | `[tls]` | `ssl_verify`, `ca_bundle` (siehe unten) |
 | `[polling]` / `[backoff]` | Poll-Intervall, Exponential Backoff |
 | `[printers.*]` | Rolle → `queue` + Profil |
@@ -97,6 +97,20 @@ Ausgabe typischerweise unter `dist/spock2/`.
 | `[ui]` | Vollbild / Kiosk / Theme |
 | `[logging]` / `[db]` | Log-Level, DB-Pfad |
 | `[diagnostics]` | Diagnose-Flags |
+
+### Zugang zu RIKER
+
+Neuere RIKER-Versionen geben Bestellungen nur nach Anmeldung heraus. In SPOCK2
+einmal unter **Einstellungen → APIs → RIKER PIN** dieselbe PIN eintragen, die
+auch die Bediener nutzen (oder als `riker.pin` in der Config). Danach meldet
+sich SPOCK2 selbst an, auch nach einem Neustart. „Verbindung testen“ prüft die
+PIN mit.
+
+- Zeigt die Statusleiste „RIKER: Anmeldung abgelehnt“, fehlt die PIN oder sie
+  wurde in RIKER geändert.
+- Ältere RIKER-Versionen verlangen keine PIN. SPOCK2 lässt sich also zuerst
+  aktualisieren.
+- Die PIN steht im Klartext in der Config-Datei.
 
 ### Zwei Stationen an einem RIKER (Küche + Theke)
 

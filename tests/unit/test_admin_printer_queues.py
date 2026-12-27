@@ -133,3 +133,16 @@ def test_admin_keeps_unknown_queue_in_combo(qapp: QApplication) -> None:
     assert "legacy-name" in items
     assert "A" in items
     dlg.close()
+
+
+def test_admin_collects_riker_pin(qapp: QApplication) -> None:
+    cfg = AppConfig()
+    cfg.riker.pin = "804917"
+    dlg = AdminDialog(cfg, list_queues=lambda _m: [])
+
+    assert dlg._riker_pin.text() == "804917"
+    dlg._riker_pin.setText(" 271828 ")
+    collected = dlg._collect()
+    assert collected is not None
+    assert collected.riker.pin == "271828"
+    dlg.close()
