@@ -185,6 +185,12 @@ class AdminDialog(QDialog):
         self._riker_url.setPlaceholderText("https://riker.example.de")
         form.addRow("RIKER API Base URL", self._riker_url)
 
+        self._riker_pin = QLineEdit(self._working.riker.pin)
+        self._riker_pin.setEchoMode(QLineEdit.EchoMode.Password)
+        self._riker_pin.setInputMethodHints(Qt.InputMethodHint.ImhDigitsOnly)
+        self._riker_pin.setPlaceholderText("dieselbe PIN wie für die Bediener")
+        form.addRow("RIKER PIN", self._riker_pin)
+
         self._picard_enabled = QCheckBox("PICARD aktiv")
         self._picard_enabled.setChecked(self._working.picard.enabled)
         form.addRow("", self._picard_enabled)
@@ -573,6 +579,7 @@ class AdminDialog(QDialog):
 
         cfg = self._working.model_copy(deep=True)
         cfg.riker.base_url = url
+        cfg.riker.pin = self._riker_pin.text().strip()
         cfg.picard.enabled = self._picard_enabled.isChecked()
         cfg.picard.base_url = picard_url or cfg.picard.base_url
         cfg.tls.ssl_verify = self._ssl_verify.isChecked()
