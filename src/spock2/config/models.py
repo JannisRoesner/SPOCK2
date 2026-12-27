@@ -35,9 +35,19 @@ class PicardConfig(BaseModel):
     connect_timeout_s: float = 3.0
     read_timeout_s: float = 10.0
     session_id: str = ""
+    # Helfer-PIN aus PICARD (Verwaltung → Helfer-PIN); leer = keine PIN nötig.
+    helfer_pin: str = ""
     kitchen_note_types: list[str] = Field(
         default_factory=lambda: ["anKueche", "anKüche", "kueche", "küche", "anAlle"]
     )
+
+    @field_validator("helfer_pin", mode="before")
+    @classmethod
+    def _coerce_pin(cls, value: object) -> object:
+        # In der TOML-Datei schreibt man die PIN leicht ohne Anführungszeichen.
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+        return value.strip() if isinstance(value, str) else value
 
 
 class TlsConfig(BaseModel):

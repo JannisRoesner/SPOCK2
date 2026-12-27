@@ -23,6 +23,8 @@ connect_timeout_s = 3.0
 read_timeout_s = 10.0
 # Optional: feste Sitzungs-ID; leer = GET /api/aktive-sitzung
 session_id = ""
+# Helfer-PIN aus PICARD (Verwaltung → Helfer-PIN); leer = keine PIN
+helfer_pin = ""
 # Zettel-Typen, die gedruckt werden (tolerant normalisiert)
 kitchen_note_types = ["anKueche", "anKüche", "kueche", "küche", "anAlle"]
 

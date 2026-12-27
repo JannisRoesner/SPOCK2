@@ -131,6 +131,7 @@ def create_picard(config: AppConfig) -> PicardClient | None:
         session_id=config.picard.session_id or None,
         kitchen_note_types=list(config.picard.kitchen_note_types),
         enabled=True,
+        helfer_pin=config.picard.helfer_pin,
     )
 
 
@@ -147,6 +148,7 @@ def api_client_settings(config: AppConfig) -> tuple[object, ...]:
         p.connect_timeout_s,
         p.read_timeout_s,
         p.session_id,
+        p.helfer_pin,
         tuple(p.kitchen_note_types),
         t.ssl_verify,
         t.ca_bundle,

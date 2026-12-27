@@ -88,7 +88,7 @@ Ausgabe typischerweise unter `dist/spock2/`.
 
 | Bereich | Inhalt |
 |--------|--------|
-| `[riker]` / `[picard]` | Basis-URLs, Timeouts, PICARD `enabled` |
+| `[riker]` / `[picard]` | Basis-URLs, Timeouts, PICARD `enabled` und `helfer_pin` (auch in den Einstellungen unter „APIs“) |
 | `[tls]` | `ssl_verify`, `ca_bundle` (siehe unten) |
 | `[polling]` / `[backoff]` | Poll-Intervall, Exponential Backoff |
 | `[printers.*]` | Rolle → `queue` + Profil |
