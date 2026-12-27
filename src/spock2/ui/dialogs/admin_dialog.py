@@ -198,6 +198,15 @@ class AdminDialog(QDialog):
         self._picard_url = QLineEdit(self._working.picard.base_url)
         self._picard_url.setPlaceholderText("https://picard.example.de")
         form.addRow("PICARD API Base URL", self._picard_url)
+
+        self._picard_pin = QLineEdit(self._working.picard.helfer_pin)
+        self._picard_pin.setPlaceholderText("leer = keine PIN")
+        self._picard_pin.setInputMethodHints(Qt.InputMethodHint.ImhDigitsOnly)
+        self._picard_pin.setMaxLength(12)
+        form.addRow("PICARD Helfer-PIN", self._picard_pin)
+        form.addRow(
+            _hint("Die PIN steht in PICARD unter Verwaltung → Helfer-PIN. Sie bleibt gespeichert.")
+        )
         outer.addWidget(endpoints)
 
         tls = QGroupBox("TLS / Zertifikate")
@@ -582,6 +591,7 @@ class AdminDialog(QDialog):
         cfg.riker.pin = self._riker_pin.text().strip()
         cfg.picard.enabled = self._picard_enabled.isChecked()
         cfg.picard.base_url = picard_url or cfg.picard.base_url
+        cfg.picard.helfer_pin = self._picard_pin.text().strip()
         cfg.tls.ssl_verify = self._ssl_verify.isChecked()
         cfg.tls.ca_bundle = self._ca_bundle.text().strip()
         # Spinboxen runden/klammern (Dezimalstellen, Min/Max): nur übernehmen,

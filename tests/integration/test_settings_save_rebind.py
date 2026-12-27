@@ -19,6 +19,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from spock2.app import ApplicationController, api_client_settings
+from spock2.config.loader import load_config, save_config
 from spock2.config.models import AppConfig
 from spock2.ui.dialogs.admin_dialog import AdminDialog
 
@@ -254,3 +255,18 @@ def test_picard_off_and_on_again_resumes_notes(
     assert _wait_until(qapp, lambda: server.count("/api/sitzung/") >= before + 3), (
         "PICARD-Zettel werden nach erneutem Einschalten nicht mehr abgerufen"
     )
+
+
+def test_helfer_pin_survives_restart(qapp: QApplication, tmp_path: Path) -> None:
+    """Im Dialog eingegebene PIN steht nach Speichern und Neuladen wieder drin."""
+    config = _kitchen_config(tmp_path, "http://127.0.0.1:1")
+    dialog = AdminDialog(config)
+    dialog._picard_pin.setText("012345")
+    collected = dialog._collect()
+    assert collected is not None
+    assert api_client_settings(collected) != api_client_settings(config)
+
+    path = save_config(tmp_path / "spock2.toml", collected)
+    reloaded = load_config(path)
+    assert reloaded.picard.helfer_pin == "012345"
+    assert AdminDialog(reloaded)._picard_pin.text() == "012345"

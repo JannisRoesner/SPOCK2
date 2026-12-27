@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import ssl
+import time
 from typing import Any
 
 import httpx
 from pydantic import ValidationError as PydanticValidationError
 
 from spock2.api.errors import (
+    AuthError,
     HttpStatusError,
     NetworkError,
     SpockError,
@@ -64,6 +66,15 @@ def _map_httpx_error(exc: Exception) -> SpockError:
         return TimeoutError(f"PICARD request timed out: {exc}", cause=exc)
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code if exc.response is not None else None
+        if status == 401:
+            return AuthError(
+                "PICARD: Helfer-PIN fehlt oder ist falsch (Einstellungen → APIs)", cause=exc
+            )
+        if status == 429:
+            return AuthError(
+                "PICARD: zu viele Versuche oder Anfragen, bitte einige Minuten warten",
+                cause=exc,
+            )
         return HttpStatusError(
             f"PICARD HTTP {status}: {exc}",
             status_code=status,
@@ -179,6 +190,10 @@ def _is_kitchen_target_raw(raw: dict[str, Any], kitchen_types: list[str] | None 
     return False
 
 
+# So oft wird geprüft, ob in PICARD inzwischen eine andere Sitzung aktiv ist.
+SESSION_REFRESH_S = 15.0
+
+
 class PicardClient:
     """Synchronous httpx client for the PICARD Zettel API."""
 
@@ -195,10 +210,14 @@ class PicardClient:
         session_id: str | None = None,
         kitchen_note_types: list[str] | None = None,
         enabled: bool = True,
+        helfer_pin: str = "",
         client: httpx.Client | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.session_id: str | None = str(session_id) if session_id else None
+        # Fest vorgegebene Sitzung nie automatisch wechseln.
+        self._session_pinned = self.session_id is not None
+        self._session_checked_at = 0.0
         self.kitchen_note_types = list(kitchen_note_types or [])
         self.enabled = enabled
 
@@ -207,6 +226,13 @@ class PicardClient:
             verify = ca_bundle
         elif not ssl_verify:
             logger.warning("PICARD SSL verification is DISABLED")
+
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        if helfer_pin:
+            headers["X-Helfer-Pin"] = helfer_pin
 
         timeout = httpx.Timeout(
             connect=connect_timeout,
@@ -219,10 +245,7 @@ class PicardClient:
             base_url=self.base_url,
             timeout=timeout,
             verify=verify,
-            headers={
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
 
     def close(self) -> None:
@@ -237,6 +260,7 @@ class PicardClient:
 
     def set_session(self, session_id: str | int | None) -> None:
         self.session_id = str(session_id) if session_id is not None else None
+        self._session_pinned = self.session_id is not None
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
@@ -250,6 +274,23 @@ class PicardClient:
         except httpx.RequestError as exc:
             raise _map_httpx_error(exc) from exc
 
+    def _refresh_active_session(self) -> None:
+        """Folgt einem Sitzungswechsel in PICARD; bei Fehlern bleibt die alte Sitzung."""
+        if self._session_pinned or self.session_id is None:
+            return
+        now = time.monotonic()
+        if now - self._session_checked_at < SESSION_REFRESH_S:
+            return
+        self._session_checked_at = now
+        try:
+            sid = _extract_session_id(self._request("GET", "/api/aktive-sitzung").json())
+        except (SpockError, ValueError) as exc:
+            logger.info("PICARD active session refresh failed: %s", exc)
+            return
+        if sid and sid != self.session_id:
+            logger.info("event=picard_session_changed old=%s new=%s", self.session_id, sid)
+            self.session_id = sid
+
     def get_active_session_id(self) -> str | None:
         """
         Resolve the active PICARD session.
@@ -260,6 +301,8 @@ class PicardClient:
         """
         if self.session_id:
             return self.session_id
+
+        self._session_checked_at = time.monotonic()
 
         # Primary: dedicated active-session endpoint
         try:
@@ -299,6 +342,7 @@ class PicardClient:
             logger.debug("PICARD disabled; skipping note fetch")
             return []
 
+        self._refresh_active_session()
         if not self.session_id:
             resolved = self.get_active_session_id()
             if not resolved:
@@ -401,11 +445,15 @@ class PicardClient:
 
     def test_connection(self) -> bool:
         """
-        Probe PICARD via ``GET /api/sitzungen``.
+        Probe PICARD via ``GET /api/sitzungen`` and the PIN-protected Zettel API.
+
+        PICARD checks the PIN before the session, so a placeholder session is
+        enough and the test also works while no session is active.
 
         Returns ``True`` on success; may raise typed errors.
         """
         self._request("GET", "/api/sitzungen")
+        self._request("GET", f"/api/sitzung/{self.session_id or '-'}/zettel")
         logger.info("PICARD connection test successful")
         return True
 

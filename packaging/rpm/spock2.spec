@@ -7,7 +7,7 @@
 # Version mit pyproject.toml abstimmen.
 
 Name:           spock2
-Version:        0.1.17
+Version:        0.1.18
 Release:        1%{?dist}
 Summary:        SPOCK2 kitchen kiosk client (RIKER/PICARD + CUPS)
 License:        AGPL-3.0-or-later
@@ -85,6 +85,10 @@ install -D -m 0644 src/spock2/ui/resources/spock2_icon_256.png \
 %{_datadir}/icons/hicolor/256x256/apps/spock2.png
 
 %changelog
+* Sun Dec 27 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.18-1
+- PICARD helper PIN in the settings, stored in the config file
+- Follow a change of the active PICARD session without a restart
+
 * Sun Dec 27 2026 SPOCK2 Contributors <spock2@localhost> - 0.1.17-1
 - Log in to RIKER with a PIN (riker.pin), required by newer RIKER versions
 

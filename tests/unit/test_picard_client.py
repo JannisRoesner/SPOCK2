@@ -6,7 +6,7 @@ import httpx
 import pytest
 from pytest_httpx import HTTPXMock
 
-from spock2.api.errors import HttpStatusError, NetworkError
+from spock2.api.errors import AuthError, HttpStatusError, NetworkError
 from spock2.api.picard import PicardClient
 
 
@@ -123,3 +123,43 @@ def test_network_error(httpx_mock: HTTPXMock, client: PicardClient) -> None:
     )
     with pytest.raises(NetworkError):
         client.get_notes()
+
+
+def test_helfer_pin_is_sent_as_header(httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(
+        url="https://picard.test/api/sitzung/sess-1/zettel",
+        match_headers={"X-Helfer-Pin": "123456"},
+        json=[],
+    )
+    client = PicardClient("https://picard.test", session_id="sess-1", helfer_pin="123456")
+    assert client.get_notes() == []
+
+
+def test_missing_pin_raises_auth_error(httpx_mock: HTTPXMock, client: PicardClient) -> None:
+    httpx_mock.add_response(
+        url="https://picard.test/api/sitzung/sess-1/zettel",
+        status_code=401,
+        json={"error": "Helfer-PIN erforderlich"},
+    )
+    with pytest.raises(AuthError, match="Helfer-PIN"):
+        client.get_notes()
+
+
+def test_follows_active_session_change(
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("spock2.api.picard.SESSION_REFRESH_S", 0.0)
+    active = "https://picard.test/api/aktive-sitzung"
+    httpx_mock.add_response(url=active, json={"aktiveSitzung": "alt"})
+    httpx_mock.add_response(url="https://picard.test/api/sitzung/alt/zettel", json=[])
+    httpx_mock.add_response(url=active, json={"aktiveSitzung": "neu"})
+    httpx_mock.add_response(url="https://picard.test/api/sitzung/neu/zettel", json=[])
+    # Fällt die Abfrage aus, bleibt die bisherige Sitzung aktiv.
+    httpx_mock.add_response(url=active, status_code=502)
+    httpx_mock.add_response(url="https://picard.test/api/sitzung/neu/zettel", json=[])
+
+    client = PicardClient("https://picard.test")
+    client.get_notes()
+    client.get_notes()
+    client.get_notes()
+    assert client.session_id == "neu"
