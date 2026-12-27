@@ -115,6 +115,7 @@ def create_riker(config: AppConfig) -> RikerClient:
         read_timeout=config.riker.read_timeout_s,
         ca_bundle=ca,
         station=config.riker_station(),
+        pin=config.riker.pin,
     )
 
 
@@ -140,6 +141,7 @@ def api_client_settings(config: AppConfig) -> tuple[object, ...]:
     r, p, t = config.riker, config.picard, config.tls
     return (
         r.base_url,
+        r.pin,
         r.connect_timeout_s,
         r.read_timeout_s,
         config.riker_station(),

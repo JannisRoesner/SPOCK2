@@ -4,6 +4,9 @@
 
 [riker]
 base_url = "http://127.0.0.1:3000"
+# Dieselbe PIN wie für die Bediener (RIKER → Admin).
+# Leer nur bei älteren RIKER-Versionen ohne Anmeldung.
+pin = ""
 # Verbindungs-Timeouts (Sekunden)
 connect_timeout_s = 3.0
 read_timeout_s = 10.0

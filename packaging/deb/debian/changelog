@@ -1,10 +1,21 @@
-spock2 (0.1.17-1) UNRELEASED; urgency=medium
+spock2 (0.1.18-1) UNRELEASED; urgency=medium
 
   * PICARD helper PIN: new field in the settings (APIs), stored in the
     config file and sent with every PICARD request. The connection test
     reports a missing or wrong PIN.
   * SPOCK2 follows a change of the active PICARD session without a restart
     (checked every 15 seconds). A fixed session_id is left alone.
+
+ -- SPOCK2 Contributors <spock2@localhost>  Sun, 27 Dec 2026 23:58:00 +0100
+
+spock2 (0.1.17-1) UNRELEASED; urgency=medium
+
+  * RIKER PIN: newer RIKER versions require a login for the order API.
+    Enter the operator PIN once in the APIs tab of the settings (or as
+    riker.pin). SPOCK2 then logs in on its own and renews the session.
+    Older RIKER versions keep working without a PIN.
+  * The connection test also checks the PIN. A missing or rejected PIN
+    shows as "Anmeldung abgelehnt", and a rejected PIN is not retried.
 
  -- SPOCK2 Contributors <spock2@localhost>  Sun, 27 Dec 2026 23:55:00 +0100
 
